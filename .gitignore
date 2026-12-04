@@ -33,7 +33,6 @@ venv/
 .DS_Store
 note
 rclone.conf
+plan.md
 /outputs/
 # .\venv\Scripts\Activate.ps1
-
-plan.md
