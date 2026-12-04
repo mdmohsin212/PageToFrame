@@ -35,3 +35,5 @@ note
 rclone.conf
 /outputs/
 # .\venv\Scripts\Activate.ps1
+
+plan.md
