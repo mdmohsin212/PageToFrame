@@ -1,39 +1,111 @@
-# Restricted dataset and local derivatives
+# Local data, whether stored under data/ or at the Drive project root
 /data/**
 !/data/README.md
-/reports/private/
-/reports/failure_cases/**
-!/reports/failure_cases/.gitkeep
+/raw/
+/manifests/
+/processed/
+/cache/
 /assets/demo/**
 !/assets/demo/.gitkeep
-*.zip
-*.zip.part
-*.part
 
-# Model artifacts
-*.pt
-*.pth
-*.onnx
-*.safetensors
+# Reports are private by default. Review new exports before adding exceptions.
+/reports/**
+!/reports/README.md
+!/reports/failure_cases/
+!/reports/failure_cases/.gitkeep
+!/reports/video/
+!/reports/video/README.md
+!/reports/joint/
+!/reports/joint/README.md
+
+# Training settings and results, excluding adapters and checkpoints
+!/reports/video/m3/
+!/reports/video/m3/full_1000_v1/
+!/reports/video/m3/full_1000_v1/run_config.json
+!/reports/video/m3/full_1000_v1/trained.json
+
+# Retrieval, validation and frozen test summaries
+!/reports/video/v2/
+!/reports/video/v2/retrieval_06/
+!/reports/video/v2/retrieval_06/protocol.json
+!/reports/video/v2/retrieval_06/retrieval_summary.json
+!/reports/video/v2/validation_07_R4_hybrid/
+!/reports/video/v2/validation_07_R4_hybrid/run_config.json
+!/reports/video/v2/validation_07_R4_hybrid/comparison344.json
+!/reports/video/v2/heldout_08/
+!/reports/video/v2/heldout_08/frozen_config.json
+!/reports/video/v2/heldout_08/test_summary.json
+!/reports/joint/heldout_09/
+!/reports/joint/heldout_09/joint_test_summary.json
+
+# Notebook 10. The HTML and question-level exports contain benchmark text.
+!/reports/final_10/
+!/reports/final_10/0a49b7fc9a_691fed8761/
+!/reports/final_10/0a49b7fc9a_691fed8761/verified_summary.json
+!/reports/final_10/0a49b7fc9a_691fed8761/pilot.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/video_metrics.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/video_targets.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/paired_test.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/video_outcomes.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/compute.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/grounded_comparison.png
+!/reports/final_10/0a49b7fc9a_691fed8761/joint_metrics.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/joint_cases.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/joint_timing.csv
+!/reports/final_10/0a49b7fc9a_691fed8761/joint_breakdown.png
+
+# Model artifacts and generated outputs. Keep src/pagetoframe/models/ visible.
+/models/**
+!/models/README.md
+!/models/.gitkeep
 /runs/
 /weights/
 /checkpoints/
+/outputs/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.gguf
+adapter_model*.bin
+pytorch_model*.bin
 
-# Credentials and Python/Colab artifacts
+# Archives and partial downloads
+*.zip
+*.zip.part
+*.part
+*.tar
+*.tar.gz
+*.7z
+
+# Local credentials
 .env
 .env.*
 *.token
 rclone.conf
+credentials.json
+service-account*.json
+service_account*.json
+
+# Python, notebooks, testing and packaging
 __pycache__/
 *.py[cod]
 .ipynb_checkpoints/
-.pytest_cache/
 .venv/
 venv/
-.DS_Store
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+/build/
+/dist/
+
+# Local notes and OS metadata
 note
-rclone.conf
 plan.md
-/outputs/
-# .\venv\Scripts\Activate.ps1
-pagetoframe.egg-info
+.DS_Store
+Thumbs.db

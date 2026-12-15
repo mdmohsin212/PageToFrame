@@ -1,0 +1,78 @@
+{
+  "run": "691fed8761d233d8fb948046920a1a2c9907d21bf6aa24e1065c71da53114650",
+  "evaluation": "controlled excerpts",
+  "videos": 12,
+  "guides": 10,
+  "cases": 18,
+  "d1": {
+    "total": 10,
+    "raw": 5,
+    "checked": 5,
+    "present": [
+      5,
+      7
+    ],
+    "absent": [
+      0,
+      3
+    ]
+  },
+  "j1": {
+    "grounded": [
+      8,
+      12
+    ],
+    "strict_missing": [
+      0,
+      6
+    ],
+    "confident_on_missing": [
+      "J17"
+    ],
+    "verdict_only": [
+      13,
+      18
+    ],
+    "invalid_video": [],
+    "invalid_guides": [
+      "G01",
+      "G02",
+      "G08",
+      "G09",
+      "G10"
+    ],
+    "guide_swap": [
+      4,
+      6
+    ],
+    "clip_swap": [
+      3,
+      5
+    ]
+  },
+  "targets": {
+    "requirement_page_85": false,
+    "grounded_80": false,
+    "zero_confident_on_missing": false
+  },
+  "seconds": {
+    "render_s": 2.698,
+    "read_s": 32.419,
+    "check_s": 0.016,
+    "decode_s": 7.938,
+    "detect_s": 926.315,
+    "video_query_s": 28.074
+  },
+  "failed": [
+    "J01",
+    "J02",
+    "J03",
+    "J04",
+    "J13",
+    "J14",
+    "J15",
+    "J16",
+    "J17",
+    "J18"
+  ]
+}

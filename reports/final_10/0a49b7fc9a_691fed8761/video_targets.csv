@@ -1,0 +1,6 @@
+Measure,Observed,Goal,Result
+M2 − M1 GQA (pp),1.220,≥ 5,Missed
+M2 − M1 QA (pp),-0.915,≥ -2,Met
+Lowest valid (%),100.000,≥ 98,Met
+Max indexed P95 (s),6.258,≤ 12,Met
+Max peak GiB,2.753,≤ 13,Met

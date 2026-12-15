@@ -1,0 +1,9 @@
+{
+  "signature": "23171ecdba7cb883c746a81b0e4568bed0a2d530c43671eba4c5453a89904f23",
+  "updates": 125,
+  "seconds": 5025.010303201,
+  "peak_gib": 3.917604923248291,
+  "mean_loss": 0.6975209133329577,
+  "adapter": "ddb92e8c6732bccbc6b6921f9d16c9d3162a3ea414fed23b8de3d33db1ec4cfa",
+  "adapter_config": "970013cff361f6fd5923d28b2bf8dd8a72ca7a2f02d95641542ade532cda6460"
+}

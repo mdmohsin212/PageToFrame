@@ -1,0 +1,15 @@
+Measure,Result,Target
+"D1 raw, strict schema",5/10 (50.00%),—
+D1 source-checked,5/10 (50.00%),≥85%
+Explicit rule + page,5/7 (71.43%),—
+Rule absent,0/3 (0.00%),—
+Grounded answerable,8/12 (66.67%),≥80%
+Abstained on missing,5/6 (83.33%),—
+Strict missing,0/6 (0.00%),—
+Confident on missing,1/6 (16.67%),0 cases
+Verdict only,13/18 (72.22%),—
+All checks,8/18 (44.44%),—
+"Stable value, guide swap",6/6 (100.00%),—
+Strict guide swap,4/6 (66.67%),—
+"Changed value, clip swap",5/5 (100.00%),—
+Strict clip swap,3/5 (60.00%),—

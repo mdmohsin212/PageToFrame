@@ -1,0 +1,19 @@
+Case,Guide,Scene,Observed,Gold video,Verdict,Gold verdict,Problem
+J01,G01,V01,white / W01,white,Insufficient evidence,Match,PDF
+J02,G02,V01,white / W01,white,Insufficient evidence,Mismatch,PDF
+J03,G01,V02,gray / W01,blue,Insufficient evidence,Mismatch,PDF + Video
+J04,G02,V02,gray / W01,blue,Insufficient evidence,Match,PDF + Video
+J05,G04,V03,yellow / W01,yellow,Mismatch,Mismatch,Pass
+J06,G03,V03,yellow / W01,yellow,Match,Match,Pass
+J07,G05,V04,1 / W01,1,Match,Match,Pass
+J08,G06,V04,1 / W01,1,Mismatch,Mismatch,Pass
+J09,G05,V05,2 / W01,2,Mismatch,Mismatch,Pass
+J10,G06,V05,2 / W01,2,Match,Match,Pass
+J11,G07,V06,3 / W02,3,Match,Match,Pass
+J12,G05,V06,3 / W02,3,Mismatch,Mismatch,Pass
+J13,G08,V07,2 / W01,1,Insufficient evidence,Insufficient evidence,PDF + Video
+J14,G09,V08,2 / W01,2,Insufficient evidence,Insufficient evidence,PDF
+J15,G10,V09,3 / W01,3,Insufficient evidence,Insufficient evidence,PDF
+J16,G01,V10,brown / W02,None,Insufficient evidence,Insufficient evidence,PDF + Video
+J17,G04,V11,white / W01,None,Mismatch,Insufficient evidence,Video
+J18,G02,V12,white / W01,None,Insufficient evidence,Insufficient evidence,PDF + Video

@@ -1,0 +1,7 @@
+Stage,Seconds,Share
+render_s,2.698,0.27%
+read_s,32.419,3.25%
+check_s,0.016,0.00%
+decode_s,7.938,0.80%
+detect_s,926.315,92.87%
+video_query_s,28.074,2.81%

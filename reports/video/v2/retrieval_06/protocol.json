@@ -1,0 +1,45 @@
+{
+  "version": "retrieval06_gpu",
+  "inputs": {
+    "val": "7a320286ece201947d9bc44faf53ffbeec598c3c8df05eaf2e01369d9f9f89f9",
+    "pilot": "a8dcec2b95876b57c02931c17cc0091da7fe75c6967d7f8cc9e582021525ea9f",
+    "train": "64df1777e7ae2f5eaba955141cc7e7a2f66bf57a999cf44844187628708369b6",
+    "windows": "19a757e0e33a3c4257067bda0002260efa426d8d7597be65d0b4b8fd154f5c49",
+    "config": "cd1c5547dcbcce1815488e8560cbc4d4494ba47d274658910424553fbe51b5b7"
+  },
+  "engine": {
+    "device": "cuda",
+    "gpu": "Tesla T4",
+    "dtype": "torch.float16",
+    "torch": "2.14.1+cu130",
+    "transformers": "4.57.3",
+    "pyav": "16.0.1",
+    "batch": 32
+  },
+  "model": "google/siglip2-base-patch16-224",
+  "revision": "75de2d55ec2d0b4efc50b3e9ad70dba96a7b2fa2",
+  "seed": 42,
+  "threshold": 0.5,
+  "nms_iou": 0.25,
+  "grids": [
+    [
+      4,
+      2,
+      4
+    ],
+    [
+      4,
+      2,
+      8
+    ],
+    [
+      2,
+      1,
+      4
+    ]
+  ],
+  "budget": [
+    4,
+    4
+  ]
+}
