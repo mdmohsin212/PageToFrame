@@ -1,14 +1,37 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "pagetoframe"
 version = "0.1.0"
 description = "Document-guided video verification with inspectable evidence"
-readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+# The repository README is UTF-16. Keep package metadata independent of its encoding.
+[project.readme]
+text = "PageToFrame compares a guide requirement with timestamped video evidence."
+content-type = "text/markdown"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<10",
+    "ruff>=0.11,<1",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["pagetoframe", "pagetoframe.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers --import-mode=importlib"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

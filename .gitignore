@@ -36,3 +36,4 @@ rclone.conf
 plan.md
 /outputs/
 # .\venv\Scripts\Activate.ps1
+pagetoframe.egg-info
