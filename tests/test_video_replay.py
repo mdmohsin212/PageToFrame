@@ -1,280 +1,207 @@
-import argparse
-import csv
 import hashlib
-from math import ceil, isclose, isfinite
+import json
+import sys
 from pathlib import Path
 
-from pagetoframe.contracts import Interval, ReferenceSpan
-from pagetoframe.data.manifests import (
-    OPTIONS,
-    GoldLabel,
-    Manifest,
-    QuestionKey,
-    json_digest,
-    load_manifest,
-    question_key,
-)
-from pagetoframe.data.splits import FILES, VIDEO_RUN
-from pagetoframe.evaluation.paired import paired_comparison
-from pagetoframe.evaluation.video import (
-    LETTERS,
-    WINDOW_IDS,
-    VideoScore,
-    decode_record,
-    score_video,
-    summarize,
-)
+import pytest
 
-SYSTEMS = ("M1", "M2", "M3_1000")
-PAIRS = (("M2", "M1"), ("M3_1000", "M2"), ("M3_1000", "M1"))
+from pagetoframe.data.manifests import json_digest
+from pagetoframe.data.splits import VIDEO_RUN
+from pagetoframe.evaluation.video_replay import main, replay_video
 
 
-def _read(path: Path) -> dict:
-    return decode_record(path.read_text(encoding="utf-8-sig"))
+def put(path: Path, value: object) -> None:
+    path.write_bytes((json.dumps(value) + "\n").encode())
 
 
-def _rows(path: Path, manifest: Manifest, digest: str | None = None) -> dict[QuestionKey, dict]:
-    data = path.read_bytes()
-    if digest is not None and hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"{path.name}: prediction file hash differs")
-    rows = {}
-    for line in data.decode("utf-8-sig").splitlines():
-        if not line.strip():
-            continue
-        row = decode_record(line)
-        key = question_key(row)
-        if key in rows:
-            raise ValueError(f"{path.name}: duplicate question {key}")
-        rows[key] = row
-    if rows.keys() != manifest.questions.keys():
-        raise ValueError(f"{path.name}: missing or unexpected questions")
-    return rows
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _annotation(root: Path, name: str, digest: str) -> Path:
-    for directory in (root / VIDEO_RUN, root / "raw/nextgqa"):
-        path = directory / "annotations" / name
-        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == digest:
-            return path
-    raise ValueError(f"{name}: missing annotation or frozen hash mismatch")
+def seal(row: dict) -> dict:
+    return {**row, "checksum": json_digest(row)}
 
 
-def _labels(root: Path, manifest: Manifest, hashes: dict) -> dict[QuestionKey, GoldLabel]:
-    spans = _read(_annotation(root, "gsub_test.json", hashes["gsub_test.json"]))
-    path = _annotation(root, "test.csv", hashes["test.csv"])
-    labels = {}
-
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            key = question_key(row)
-            if key not in manifest.questions:
-                continue
-            question = manifest.questions[key]
-            options = tuple(row[column].strip() for column in OPTIONS)
-            if (
-                key in labels
-                or options != question.options
-                or row["question"].strip() != question.question
-            ):
-                raise ValueError(f"duplicate or misaligned annotation for {key}")
-
-            answer = row["answer"].strip()
-            if options.count(answer) != 1:
-                raise ValueError(f"missing or ambiguous answer for {key}")
-            refs = spans[key[0]]["location"][key[1]]
-            labels[key] = GoldLabel(
-                LETTERS[options.index(answer)], tuple(ReferenceSpan(*pair) for pair in refs)
-            )
-
-    if labels.keys() != manifest.questions.keys():
-        raise ValueError("missing official labels")
-    return labels
-
-
-def _pool(duration: float) -> tuple[Interval, ...]:
-    if isinstance(duration, bool) or not isfinite(duration) or duration <= 0:
-        raise ValueError("invalid clip duration")
-    last = max(0.0, duration - 4.0)
-    starts = [float(s) for s in range(0, ceil(last), 2) if last - s >= 1e-6]
-    return tuple(Interval(s, min(s + 4.0, duration)) for s in [*starts, last])
-
-
-def _uniform(pool: tuple[Interval, ...]) -> dict[str, list[float]]:
-    windows = {}
-    for i, name in enumerate(WINDOW_IDS):
-        window = pool[round(i * (len(pool) - 1) / 3)]
-        windows[name] = [window.start_s, window.end_s]
-    return windows
-
-
-def _verify_record(record: dict, run_id: str, context: str) -> None:
-    content = {k: v for k, v in record.items() if k != "checksum"}
-    if record["run"] != run_id or record["checksum"] != json_digest(content):
-        raise ValueError(f"{context}: wrong run or checksum")
-
-
-def _shortlists(run: Path, manifest: Manifest, run_id: str) -> dict[QuestionKey, dict]:
-    cache = _read(run / "retrieval.json")
-    lock = _read(run / "shortlist_lock.json")
-    if lock != {"run": run_id, "hash": json_digest(cache)}:
-        raise ValueError("retrieval cache differs from shortlist lock")
-    if cache.keys() != manifest.sources.keys():
-        raise ValueError("retrieval video IDs differ from manifest")
-
-    result = {}
-    for vid, item in cache.items():
-        _verify_record(item, run_id, vid)
-        if item["video_id"] != vid:
-            raise ValueError(f"wrong retrieval video ID for {vid}")
-        if not isinstance(item["shown"], dict):
-            raise ValueError(f"malformed shortlist for video {vid}")
-        for qid, shown in item["shown"].items():
-            if not isinstance(shown, dict) or shown.keys() != set(WINDOW_IDS):
-                raise ValueError(f"expected four windows for {(vid, qid)}")
-            result[vid, qid] = shown
-
-    if result.keys() != manifest.questions.keys():
-        raise ValueError("retrieval question IDs differ from manifest")
-    return result
-
-
-def _predictions(
-    run: Path,
-    manifest: Manifest,
-    summary: dict,
-    uniform: dict[str, dict],
-    retrieved: dict[QuestionKey, dict],
-) -> dict[str, dict[QuestionKey, dict]]:
-    predictions = {}
-    for name in SYSTEMS:
-        rows = _rows(run / f"{name}.jsonl", manifest, summary["predictions_sha256"][name])
-
-        for key, row in rows.items():
-            _verify_record(row, summary["run"], f"{name} {key}")
-            baseline = uniform[key[0]]
-            expected = baseline if name == "M1" else retrieved[key]
-
-            if row["system"] != name or json_digest(row["shown"]) != json_digest(expected):
-                raise ValueError(f"{name} {key}: wrong system or shown windows")
-
-            reuse = name == "M2" and expected == baseline
-            if row["source"] != ("same_M1" if reuse else "new") or (
-                reuse and row["raw_output"] != predictions["M1"][key]["raw_output"]
-            ):
-                raise ValueError(f"{name} {key}: inconsistent M1 reuse")
-
-        predictions[name] = rows
-    return predictions
-
-
-def _check_metrics(actual: dict, saved: dict, name: str) -> None:
-    saved = saved.copy()
-    for field in ("mean_iop", "mean_tiou"):
-        if not isclose(actual[field], saved[field], rel_tol=0, abs_tol=1e-12):
-            raise ValueError(f"{name}: {field} differs")
-        saved[field] = actual[field]
-    if json_digest(actual) != json_digest(saved):
-        raise ValueError(f"{name}: aggregate metrics differ")
-
-
-def _check_targets(config: dict, metrics: dict, comparisons: dict, summary: dict) -> None:
-    if config["primary"] != "M2 vs M1" or summary["primary"] != config["primary"]:
-        raise ValueError("unexpected primary comparison")
-    primary = comparisons[config["primary"]]
-    targets = config["targets"]
-    actual = {
-        "gqa_gain_ge_5pp": primary["gqa"]["delta_pp"] >= targets["gqa_pp"],
-        "qa_drop_le_2pp": primary["qa"]["delta_pp"] >= targets["qa_pp"],
-        "valid_ge_98pct": all(
-            100 * m["valid"] / m["questions"] >= targets["valid_pct"] for m in metrics.values()
-        ),
+@pytest.fixture
+def run(tmp_path: Path) -> Path:
+    folder = tmp_path / VIDEO_RUN
+    annotations = folder / "annotations"
+    annotations.mkdir(parents=True)
+    
+    ids = {"video_id": "11", "qid": "0"}
+    options = {f"a{i}": f"item{i}" for i in range(5)}
+    question = {**ids, **options, "question": "Which item?", "source_path": "1001/11.mp4"}
+    put(folder / "video_test.jsonl", question)
+    
+    (annotations / "test.csv").write_bytes(
+        b"video_id,qid,question,a0,a1,a2,a3,a4,answer\n"
+        b"11,0,Which item?,item0,item1,item2,item3,item4,item0\n"
+    )
+    
+    put(annotations / "gsub_test.json", {"11": {"location": {"0": [[0, 4]]}}})
+    clips = {"11": {"duration": 10.0}}
+    put(folder / "clips.json", clips)
+    systems = ["M1", "M2", "M3_1000"]
+    
+    config = {
+        "version": "heldout08_r1",
+        "systems": systems,
+        "primary": "M2 vs M1",
+        "targets": {"gqa_pp": 5, "qa_pp": -2, "valid_pct": 98},
+        "videos": 1,
+        "questions": 1,
+        "clips": json_digest(clips),
+        "manifest": json_digest([question]),
+        "annotations": {path.name: sha(path) for path in annotations.iterdir()},
+        "bootstrap": {"unit": "video", "seed": 42, "draws": 10}
     }
-    if json_digest(actual) != json_digest(summary["point_targets"]):
-        raise ValueError("reported target decisions differ from the scores")
-
-
-def replay_video(root: Path) -> dict[str, dict]:
-    run = root / VIDEO_RUN
-    config = _read(run / "frozen_config.json")
-    summary = _read(run / "test_summary.json")
+    
+    put(folder / "frozen_config.json", config)
     run_id = json_digest(config)
+    shown = {f"W0{i + 1}": [float(i * 2), float(i * 2 + 4)] for i in range(4)}
+    
+    index = {"11": seal({"run": run_id, "video_id": "11", "shown": {"0": shown}})}
+    put(folder / "retrieval.json", index)
+    put(folder / "shortlist_lock.json", {"hash": json_digest(index), "run": run_id})
 
-    if run_id != summary["run"] or config["version"] != "heldout08_r1":
-        raise ValueError("unexpected frozen video run")
-    if tuple(config["systems"]) != SYSTEMS or config["bootstrap"]["unit"] != "video":
-        raise ValueError("unexpected systems or bootstrap unit")
-
-    manifest = load_manifest(root / FILES["test"], "test")
-    if manifest.fingerprint != config["manifest"]:
-        raise ValueError("test manifest differs from frozen inputs")
-    for field, size in (("questions", len(manifest.questions)), ("videos", len(manifest.sources))):
-        if size != config[field] or size != summary[field]:
-            raise ValueError(f"incorrect number of {field}")
-
-    clips = _read(run / "clips.json")
-    if json_digest(clips) != config["clips"] or clips.keys() != manifest.sources.keys():
-        raise ValueError("clip inventory differs from frozen inputs")
-
-    pools = {vid: _pool(clip["duration"]) for vid, clip in clips.items()}
-    uniform = {vid: _uniform(pool) for vid, pool in pools.items()}
-
-    retrieved = _shortlists(run, manifest, run_id)
-    predictions = _predictions(run, manifest, summary, uniform, retrieved)
-    labels = _labels(root, manifest, config["annotations"])
-
-    scores: dict[str, dict[QuestionKey, VideoScore]] = {}
-    metrics = {}
-    for name, rows in predictions.items():
-        saved = _rows(run / f"scored_{name}.jsonl", manifest)
-        scores[name] = {}
-        for key, row in rows.items():
-            score = score_video(
-                row["raw_output"],
-                gold=labels[key],
-                shown={wid: Interval(*pair) for wid, pair in row["shown"].items()},
-                pool=pools[key[0]],
-            )
-
-            if json_digest(score.as_record(key)) != json_digest(saved[key]):
-                raise ValueError(f"{name} {key}: saved score differs from prediction")
-            scores[name][key] = score
-
-        metrics[name] = summarize(scores[name])
-        _check_metrics(metrics[name], summary["metrics"][name], name)
-
-    bootstrap = config["bootstrap"]
-    comparisons = {
-        f"{a} vs {b}": paired_comparison(
-            scores[a], scores[b], draws=bootstrap["draws"], seed=bootstrap["seed"]
-        )
-        for a, b in PAIRS
+    reply = {"answer_id": "A", "evidence_window_id": "W01"}
+    flags = ("qa", "gqa", "hit_at_4", "evidence", "pool_hit", "valid")
+    expected = {
+        **ids,
+        **reply,
+        **dict.fromkeys(flags, True),
+        "predicted_interval": [0.0, 4.0],
+        "outcome": "grounded_correct",
+        "iop": 1.0,
+        "tiou": 1.0
     }
-    if json_digest(comparisons) != json_digest(summary["paired"]):
-        raise ValueError("paired comparisons differ from saved results")
-    _check_targets(config, metrics, comparisons, summary)
-    return {"metrics": metrics, "paired": comparisons}
+    for name in systems:
+        raw = {
+            **ids,
+            "system": name,
+            "run": run_id,
+            "raw_output": json.dumps(reply),
+            "shown": shown,
+            "source": "same_M1" if name == "M2" else "new",
+        }
+        put(folder / f"{name}.jsonl", seal(raw))
+        put(folder / f"scored_{name}.jsonl", expected)
+        
+    metrics = {
+        **dict.fromkeys(flags, 1),
+        "pct": dict.fromkeys(flags, 100.0),
+        "questions": 1,
+        "mean_iop": 1.0,
+        "mean_tiou": 1.0,
+        "outcomes": {"grounded_correct": 1},
+    }
+    
+    tied = {"gains": 0, "drops": 0, "delta_pp": 0.0, "ci95_pp": [0.0, 0.0]}
+    pairs = ("M2 vs M1", "M3_1000 vs M2", "M3_1000 vs M1")
+    summary = {
+        "run": run_id,
+        "primary": "M2 vs M1",
+        "point_targets": {
+            "gqa_gain_ge_5pp": False,
+            "qa_drop_le_2pp": True,
+            "valid_ge_98pct": True,
+        },
+        "questions": 1,
+        "videos": 1,
+        "predictions_sha256": {s: sha(folder / f"{s}.jsonl") for s in systems},
+        "metrics": dict.fromkeys(systems, metrics),
+        "paired": dict.fromkeys(pairs, dict.fromkeys(flags[:4], tied)),
+    }
+    put(folder / "test_summary.json", summary)
+    return folder
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="Project data root containing reports/")
-    args = parser.parse_args()
-
-    try:
-        result = replay_video(args.root)
-    except (OSError, ValueError, TypeError, KeyError, OverflowError, csv.Error) as exc:
-        parser.error(f"video replay failed: {exc}")
-
-    for name, row in result["metrics"].items():
-        print(f"{name:8} QA {row['qa']}/{row['questions']}  GQA {row['gqa']}/{row['questions']}")
-    for pair, fields in result["paired"].items():
-        gqa = fields["gqa"]
-        print(f"{pair}: GQA {gqa['delta_pp']:+.3f} pp, 95% CI {gqa['ci95_pp']}")
-
-    total = sum(row["questions"] for row in result["metrics"].values())
-    checks = sum(len(pair) for pair in result["paired"].values())
-    print(f"Verified {total:,} video scores and {checks} paired comparisons.")
-
-
-if __name__ == "__main__":
+def test_cli_is_read_only(run: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    before = {p: sha(p) for p in tmp_path.rglob("*") if p.is_file()}
+    monkeypatch.setattr(sys, "argv", ["video_replay", str(tmp_path)])
     main()
+    assert "Verified 3 video scores and 12 paired comparisons" in capsys.readouterr().out
+    assert before == {p: sha(p) for p in tmp_path.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("copies", [0, 2])
+def test_missing_and_duplicate_scores_fail(run: Path, tmp_path: Path, copies: int) -> None:
+    path = run / "scored_M1.jsonl"
+    path.write_bytes(path.read_bytes() * copies)
+    with pytest.raises(ValueError, match="missing|duplicate"):
+        replay_video(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("predicted_interval", [2.0, 6.0]), ("qa", 1), ("outcome", "qa_miss"), ("iop", 0.5)],
+)
+def test_saved_scores_are_recomputed(run, tmp_path, field, value) -> None:
+    path = run / "scored_M3_1000.jsonl"
+    put(path, {**json.loads(path.read_bytes()), field: value})
+    with pytest.raises(ValueError, match="M3_1000.*saved score"):
+        replay_video(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("file", "message"),
+    [
+        ("M2.jsonl", "prediction file hash"),
+        ("annotations/test.csv", "annotation"),
+        ("annotations/gsub_test.json", "annotation"),
+        ("retrieval.json", "shortlist lock"),
+        ("clips.json", "clip inventory"),
+        ("frozen_config.json", "frozen video run"),
+    ],
+)
+def test_damaged_inputs_fail(run, tmp_path, file, message) -> None:
+    put(run / file, {})
+    with pytest.raises(ValueError, match=message):
+        replay_video(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("run", "other", "wrong run"),
+        ("system", "M3_1000", "wrong system"),
+        ("shown", {"W01": [0, 3]}, "shown windows"),
+        ("source", "new", "inconsistent M1 reuse"),
+        ("raw_output", "{}", "inconsistent M1 reuse"),
+    ],
+)
+def test_invalid_prediction_even_with_fresh_checksums(run, tmp_path, field, value, message):
+    path = run / "M2.jsonl"
+    row = json.loads(path.read_bytes())
+    del row["checksum"]
+    
+    row[field] = value
+    put(path, seal(row))
+    report = run / "test_summary.json"
+    data = json.loads(report.read_bytes())
+    data["predictions_sha256"]["M2"] = sha(path)
+    
+    put(report, data)
+    with pytest.raises(ValueError, match=message):
+        replay_video(tmp_path)
+
+
+@pytest.mark.parametrize("section", ["metrics", "paired", "point_targets"])
+def test_changed_summary_cannot_print_success(run, tmp_path, section, monkeypatch, capsys):
+    path = run / "test_summary.json"
+    data = json.loads(path.read_bytes())
+    
+    if section == "metrics":
+        data["metrics"]["M1"]["gqa"] = 0
+    elif section == "point_targets":
+        data["point_targets"]["gqa_gain_ge_5pp"] = True
+    else:
+        data["paired"]["M2 vs M1"]["qa"]["ci95_pp"] = [-1.0, 1.0]
+        
+    put(path, data)
+    monkeypatch.setattr(sys, "argv", ["video_replay", str(tmp_path)])
+    with pytest.raises(SystemExit, match="2"):
+        main()
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "video replay failed" in captured.err
