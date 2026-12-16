@@ -27,22 +27,22 @@ def run(tmp_path: Path) -> Path:
     folder = tmp_path / VIDEO_RUN
     annotations = folder / "annotations"
     annotations.mkdir(parents=True)
-    
+
     ids = {"video_id": "11", "qid": "0"}
     options = {f"a{i}": f"item{i}" for i in range(5)}
     question = {**ids, **options, "question": "Which item?", "source_path": "1001/11.mp4"}
     put(folder / "video_test.jsonl", question)
-    
+
     (annotations / "test.csv").write_bytes(
         b"video_id,qid,question,a0,a1,a2,a3,a4,answer\n"
         b"11,0,Which item?,item0,item1,item2,item3,item4,item0\n"
     )
-    
+
     put(annotations / "gsub_test.json", {"11": {"location": {"0": [[0, 4]]}}})
     clips = {"11": {"duration": 10.0}}
     put(folder / "clips.json", clips)
     systems = ["M1", "M2", "M3_1000"]
-    
+
     config = {
         "version": "heldout08_r1",
         "systems": systems,
@@ -53,13 +53,13 @@ def run(tmp_path: Path) -> Path:
         "clips": json_digest(clips),
         "manifest": json_digest([question]),
         "annotations": {path.name: sha(path) for path in annotations.iterdir()},
-        "bootstrap": {"unit": "video", "seed": 42, "draws": 10}
+        "bootstrap": {"unit": "video", "seed": 42, "draws": 10},
     }
-    
+
     put(folder / "frozen_config.json", config)
     run_id = json_digest(config)
     shown = {f"W0{i + 1}": [float(i * 2), float(i * 2 + 4)] for i in range(4)}
-    
+
     index = {"11": seal({"run": run_id, "video_id": "11", "shown": {"0": shown}})}
     put(folder / "retrieval.json", index)
     put(folder / "shortlist_lock.json", {"hash": json_digest(index), "run": run_id})
@@ -73,7 +73,7 @@ def run(tmp_path: Path) -> Path:
         "predicted_interval": [0.0, 4.0],
         "outcome": "grounded_correct",
         "iop": 1.0,
-        "tiou": 1.0
+        "tiou": 1.0,
     }
     for name in systems:
         raw = {
@@ -86,7 +86,7 @@ def run(tmp_path: Path) -> Path:
         }
         put(folder / f"{name}.jsonl", seal(raw))
         put(folder / f"scored_{name}.jsonl", expected)
-        
+
     metrics = {
         **dict.fromkeys(flags, 1),
         "pct": dict.fromkeys(flags, 100.0),
@@ -95,7 +95,7 @@ def run(tmp_path: Path) -> Path:
         "mean_tiou": 1.0,
         "outcomes": {"grounded_correct": 1},
     }
-    
+
     tied = {"gains": 0, "drops": 0, "delta_pp": 0.0, "ci95_pp": [0.0, 0.0]}
     pairs = ("M2 vs M1", "M3_1000 vs M2", "M3_1000 vs M1")
     summary = {
@@ -174,13 +174,13 @@ def test_invalid_prediction_even_with_fresh_checksums(run, tmp_path, field, valu
     path = run / "M2.jsonl"
     row = json.loads(path.read_bytes())
     del row["checksum"]
-    
+
     row[field] = value
     put(path, seal(row))
     report = run / "test_summary.json"
     data = json.loads(report.read_bytes())
     data["predictions_sha256"]["M2"] = sha(path)
-    
+
     put(report, data)
     with pytest.raises(ValueError, match=message):
         replay_video(tmp_path)
@@ -190,14 +190,14 @@ def test_invalid_prediction_even_with_fresh_checksums(run, tmp_path, field, valu
 def test_changed_summary_cannot_print_success(run, tmp_path, section, monkeypatch, capsys):
     path = run / "test_summary.json"
     data = json.loads(path.read_bytes())
-    
+
     if section == "metrics":
         data["metrics"]["M1"]["gqa"] = 0
     elif section == "point_targets":
         data["point_targets"]["gqa_gain_ge_5pp"] = True
     else:
         data["paired"]["M2 vs M1"]["qa"]["ci95_pp"] = [-1.0, 1.0]
-        
+
     put(path, data)
     monkeypatch.setattr(sys, "argv", ["video_replay", str(tmp_path)])
     with pytest.raises(SystemExit, match="2"):
