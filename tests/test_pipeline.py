@@ -1,0 +1,214 @@
+from dataclasses import replace
+
+import av
+import numpy as np
+import pymupdf
+import pytest
+from PIL import Image
+
+from pagetoframe.contracts import Interval
+from pagetoframe.verification.evidence import Detection, PresencePolicy
+from pagetoframe.verification.pipeline import VerificationPipeline
+from pagetoframe.verification.query import UnsupportedQuestion
+
+POLICY = PresencePolicy(min_frames=2, min_score=0.5, min_span_s=0.5)
+SHOWN = {"W01": Interval(0, 4), "W02": Interval(4, 8)}
+
+
+def guide(path, text):
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((50, 80), text)
+        pdf.save(path)
+    return path
+
+
+def clip(path, color="white"):
+    # A real lossless container with an exact 8 fps clock. No asset downloads.
+    with av.open(str(path), "w") as video:
+        stream = video.add_stream("ffv1", rate=8)
+        stream.width, stream.height, stream.pix_fmt = 48, 32, "bgr0"
+        for i in range(96):
+            image = Image.new("RGB", (48, 32), "black" if i < 32 else color)
+            for packet in stream.encode(av.VideoFrame.from_image(image)):
+                video.mux(packet)
+        for packet in stream.encode():
+            video.mux(packet)
+    return path
+
+
+@pytest.fixture
+def inputs(tmp_path):
+    return guide(tmp_path / "guide.pdf", "Use a white cap."), clip(tmp_path / "clip.mkv")
+
+
+def reader(path, target):
+    assert target.subject == "cap"
+    with pymupdf.open(path) as pdf:
+        value = pdf[0].get_text().split()[2]
+    return {"expected_value": value, "page_id": 1}
+
+
+def observe(prompt, frames):
+    assert list(frames) == ["W02"]
+    assert "W02" in prompt and "W01" not in prompt
+    sample = frames["W02"][0]
+    assert sample.image.size == (14, 14)
+    assert sample.time_s == 4.5
+    color = "white" if sample.image.getpixel((0, 0))[0] > 128 else "blue"
+    return {"observed_value": color, "evidence_window_id": "W02"}
+
+
+def detect(subject, images):
+    assert subject == "cap"
+    return [Detection(subject, t, 0.9, (10, 10, 20, 20)) for t in images if t >= 4]
+
+
+def fail(*args):
+    pytest.fail("unexpected backend call")
+
+
+def test_guide_swap_preserves_neutral_observer_input(inputs, tmp_path):
+    white, video = inputs
+    blue = guide(tmp_path / "blue.pdf", "Use a blue cap.")
+    seen = []
+
+    def observer(prompt, frames):
+        assert "blue" not in prompt and "white" not in prompt
+        seen.append((prompt, [f.image.tobytes() for f in frames["W02"]]))
+        return observe(prompt, frames)
+
+    pipeline = VerificationPipeline(reader, observer, detect, POLICY)
+    a = pipeline.verify(white, video, "Is the cap blue?", shown=SHOWN)
+    b = pipeline.verify(blue, video, "Is the cap white?", shown=SHOWN)
+    assert seen[0] == seen[1]
+    assert a.observation == b.observation
+    assert a.requirement.page_id == "P1"
+    assert a.observation.window.interval == SHOWN["W02"]
+    assert len(a.observation.hits) == 4
+    assert (a.verdict, b.verdict) == ("Match", "Mismatch")
+
+
+def test_clip_swap_changes_observation_and_verdict(inputs, tmp_path):
+    pdf, video = inputs
+    blue = clip(tmp_path / "blue.mkv", "blue")
+    pipeline = VerificationPipeline(reader, observe, detect, POLICY)
+    a = pipeline.verify(pdf, video, "What color is the cap?", shown=SHOWN)
+    b = pipeline.verify(pdf, blue, "What color is the cap?", shown=SHOWN)
+    assert a.requirement == b.requirement
+    assert (a.observation.value, b.observation.value) == ("white", "blue")
+    assert (a.verdict, b.verdict) == ("Match", "Mismatch")
+
+
+@pytest.mark.parametrize(
+    "hits",
+    [
+        [],
+        [Detection("cap", 4.5, 0.99, (0, 0, 4, 4))],
+        [Detection("cap", t, 0.4, (0, 0, 4, 4)) for t in (4.5, 5.5)],
+        [Detection("mug", t, 0.95, (0, 0, 4, 4)) for t in (4.5, 5.5)],
+    ],
+)
+def test_no_supported_window_skips_color_call(inputs, hits):
+    pipeline = VerificationPipeline(reader, fail, lambda *args: hits, POLICY)
+    result = pipeline.verify(*inputs, "What color is the cap?", shown=SHOWN)
+    assert result.verdict == "Insufficient evidence"
+    assert result.reasons == ("video.not_observed",)
+    assert result.observation.window is None
+
+
+@pytest.mark.parametrize(
+    "hit",
+    [
+        Detection("cap", 4.25, 0.9, (0, 0, 4, 4)),
+        Detection("cap", 4.5, 0.9, (0, 0, 49, 10)),
+    ],
+)
+def test_detector_requires_actual_sample_time_and_in_bounds_box(inputs, hit):
+    pipeline = VerificationPipeline(reader, fail, lambda *args: [hit], POLICY)
+    with pytest.raises(ValueError, match="detector"):
+        pipeline.verify(*inputs, "What color is the cap?", shown=SHOWN)
+
+
+def test_overlapping_windows_do_not_duplicate_detector_calls_or_hits(inputs):
+    def detector(subject, images):
+        assert sorted(images) == [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]
+        return [Detection(subject, t, 0.9, (1, 1, 10, 10)) for t in (2.5, 3.5, 4.5)]
+
+    def observer(prompt, frames):
+        assert [f.time_s for f in frames["W01"]] == [2.5, 3.5]
+        assert [f.time_s for f in frames["W02"]] == [2.5, 3.5, 4.5]
+        return {"observed_value": "white", "evidence_window_id": "W02"}
+
+    pipeline = VerificationPipeline(reader, observer, detector, POLICY)
+    result = pipeline.verify(
+        *inputs, "What color is the cap?", shown={"W01": Interval(0, 4), "W02": Interval(2, 6)}
+    )
+    assert len(result.observation.hits) == 3
+
+
+def test_hidden_window_and_invalid_document_cannot_support_a_decision(inputs):
+    pipeline = VerificationPipeline(
+        lambda *_: {"expected_value": "red", "page_id": 1},
+        lambda *_: {"observed_value": "red", "evidence_window_id": "W01"},
+        detect,
+        POLICY,
+    )
+    result = pipeline.verify(*inputs, "What color is the cap?", shown=SHOWN)
+    assert result.verdict == "Insufficient evidence"
+    assert result.observation.status == "unknown_window"
+    assert result.requirement.status != "verified"
+
+
+class NeutralEncoder:
+    model_id, revision, preprocessing = "test", "v1", "rgb"
+    calls = 0
+
+    def encode_images(self, images):
+        self.calls += 1
+        return np.ones((len(images), 2), dtype=np.float32)
+
+    def encode_texts(self, texts):
+        assert texts == ["how many people are clearly visible at the same time?"]
+        return np.ones((len(texts), 2), dtype=np.float32)
+
+
+def test_uniform_then_cached_retrieval_keep_hints_out_of_count_observer(inputs, tmp_path):
+    _, video = inputs
+    pdf = guide(tmp_path / "count.pdf", "Visible people count = 2")
+
+    def observer(prompt, frames):
+        assert "three" not in prompt and "two" not in prompt
+        assert list(frames) == ["W01", "W02", "W03", "W04"]
+        assert sum(map(len, frames.values())) == 16
+        assert frames["W01"][0].image.size == (48, 32)
+        return '{"observed_value":2,"evidence_window_id":"W04"}'
+
+    pipeline = VerificationPipeline(
+        lambda *_: {"expected_value": 2, "page_id": "P1"},
+        observer,
+        detector=fail,
+    )
+    assert pipeline.verify(pdf, video, "Are three people visible?").verdict == "Match"
+    encoder = NeutralEncoder()
+    pipeline = replace(pipeline, encoder=encoder, cache_dir=tmp_path / "cache")
+    first = pipeline.verify(pdf, video, "Are three people visible?")
+    calls = encoder.calls
+    second = pipeline.verify(pdf, video, "Are two people visible?")
+    assert calls > 0 and encoder.calls == calls
+    assert first == second and first.verdict == "Match"
+
+
+def test_configuration_and_decode_errors_are_not_silent_abstentions(inputs):
+    pipeline = VerificationPipeline(fail, fail)
+    with pytest.raises(UnsupportedQuestion):
+        pipeline.verify(*inputs, "What happened?")
+    with pytest.raises(ValueError, match="outside"):
+        pipeline.verify(*inputs, "What color is the cap?", shown={"W01": Interval(10, 14)})
+    with pytest.raises(ValueError, match="detector"):
+        pipeline.verify(*inputs, "What color is the cap?")
+
+    def broken(*args):
+        raise RuntimeError("observer unavailable")
+
+    with pytest.raises(RuntimeError, match="observer unavailable"):
+        replace(pipeline, observer=broken).verify(*inputs, "How many people are visible?")

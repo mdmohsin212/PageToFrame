@@ -1,7 +1,7 @@
 import argparse
 import csv
 import hashlib
-from math import ceil, isclose, isfinite
+from math import isclose
 from pathlib import Path
 
 from pagetoframe.contracts import Interval, ReferenceSpan
@@ -24,6 +24,8 @@ from pagetoframe.evaluation.video import (
     score_video,
     summarize,
 )
+from pagetoframe.media.windows import window_grid
+from pagetoframe.retrieval.selection import uniform as uniform_windows
 
 SYSTEMS = ("M1", "M2", "M3_1000")
 PAIRS = (("M2", "M1"), ("M3_1000", "M2"), ("M3_1000", "M1"))
@@ -93,23 +95,6 @@ def _labels(root: Path, manifest: Manifest, hashes: dict) -> dict[QuestionKey, G
     if labels.keys() != manifest.questions.keys():
         raise ValueError("missing official labels")
     return labels
-
-
-def _pool(duration: float) -> tuple[Interval, ...]:
-    if isinstance(duration, bool) or not isfinite(duration) or duration <= 0:
-        raise ValueError("invalid clip duration")
-
-    last = max(0.0, duration - 4.0)
-    starts = [float(s) for s in range(0, ceil(last), 2) if last - s >= 1e-6]
-    return tuple(Interval(s, min(s + 4.0, duration)) for s in [*starts, last])
-
-
-def _uniform(pool: tuple[Interval, ...]) -> dict[str, list[float]]:
-    windows = {}
-    for i, name in enumerate(WINDOW_IDS):
-        window = pool[round(i * (len(pool) - 1) / 3)]
-        windows[name] = [window.start_s, window.end_s]
-    return windows
 
 
 def _verify_record(record: dict, run_id: str, context: str) -> None:
@@ -222,8 +207,11 @@ def replay_video(root: Path) -> dict[str, dict]:
     if json_digest(clips) != config["clips"] or clips.keys() != manifest.sources.keys():
         raise ValueError("clip inventory differs from frozen inputs")
 
-    pools = {vid: _pool(clip["duration"]) for vid, clip in clips.items()}
-    uniform = {vid: _uniform(pool) for vid, pool in pools.items()}
+    pools = {vid: window_grid(clip["duration"]) for vid, clip in clips.items()}
+    uniform = {
+        vid: {key: [w.start_s, w.end_s] for key, w in uniform_windows(pool, benchmark=True).items()}
+        for vid, pool in pools.items()
+    }
     retrieved = _shortlists(run, manifest, run_id)
     predictions = _predictions(run, manifest, summary, uniform, retrieved)
     labels = _labels(root, manifest, config["annotations"])

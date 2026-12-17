@@ -17,8 +17,9 @@ content-type = "text/markdown"
 [project.optional-dependencies]
 documents = ["PyMuPDF>=1.26.6,<2"]
 evaluation = ["numpy>=2,<3"]
+media = ["av==16.0.1", "Pillow>=10,<13", "numpy>=2,<3"]
 dev = [
-    "pagetoframe[documents,evaluation]",
+    "pagetoframe[documents,evaluation,media]",
     "pytest>=8,<10",
     "ruff>=0.11,<1",
 ]
