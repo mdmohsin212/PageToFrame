@@ -15,9 +15,10 @@ text = "PageToFrame compares a guide requirement with timestamped video evidence
 content-type = "text/markdown"
 
 [project.optional-dependencies]
+documents = ["PyMuPDF>=1.26.6,<2"]
 evaluation = ["numpy>=2,<3"]
 dev = [
-    "pagetoframe[evaluation]",
+    "pagetoframe[documents,evaluation]",
     "pytest>=8,<10",
     "ruff>=0.11,<1",
 ]
