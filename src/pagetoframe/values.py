@@ -4,6 +4,13 @@ Value = int | str | None
 Verdict = Literal["Match", "Mismatch", "Insufficient evidence"]
 MISSING = "Insufficient evidence"
 
+COUNT_WORDS = tuple(
+    (
+        "zero one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+    ).split()
+)
+
 COLORS = frozenset(
     "black white gray red green blue yellow orange purple brown pink beige gold silver "
     "cyan magenta teal navy violet maroon olive turquoise tan lime indigo lavender "

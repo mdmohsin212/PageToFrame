@@ -1,16 +1,11 @@
-import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 
-from pagetoframe.values import COLORS, Value, normalize
+from pagetoframe.replies import parse_object
+from pagetoframe.values import COLORS, COUNT_WORDS, Value, normalize
 from pagetoframe.verification.results import Requirement, Target
 
-_NUMBERS = (
-    "zero one two three four five six seven eight nine ten eleven twelve "
-    "thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
-).split()
 _TOKEN = r"(?P<value>[a-z]+|[0-9]+)"
-_FENCE = re.compile(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.IGNORECASE | re.DOTALL)
 _AMBIGUOUS = re.compile(
     r"\b(no|not|never|avoid|forbidden|prohibited|except|without|or|optional|instead|"
     r"unless|if|examples?|cannot|alternative|don't)\b"
@@ -29,27 +24,6 @@ def resolve_page_id(raw: object, page_count: int) -> str | None:
     if isinstance(raw, str) and (match := re.fullmatch(r"P?([1-3])", raw.strip())):
         number = int(match[1])
         return f"P{number}" if number <= page_count else None
-    return None
-
-
-def _unique_fields(pairs: list[tuple[str, object]]) -> dict:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate reply field")
-    return result
-
-
-def _reply(raw: object) -> Mapping | None:
-    if isinstance(raw, str):
-        text = raw.strip()
-        if match := _FENCE.fullmatch(text):
-            text = match[1]
-        try:
-            raw = json.loads(text, object_pairs_hook=_unique_fields)
-        except (ValueError, RecursionError):
-            return None
-    if isinstance(raw, Mapping) and raw.keys() == {"expected_value", "page_id"}:
-        return raw
     return None
 
 
@@ -76,8 +50,8 @@ def _grammar(target: Target) -> tuple[re.Pattern[str], re.Pattern[str], re.Patte
 def _source_value(token: str, attribute: str) -> Value:
     if attribute == "color":
         return normalize(token, attribute)
-    if token in _NUMBERS:
-        return _NUMBERS.index(token)
+    if token in COUNT_WORDS:
+        return COUNT_WORDS.index(token)
     if token.isdecimal():
         try:
             return int(token)
@@ -133,7 +107,7 @@ def _find_rules(target: Target, pages: Sequence[str]) -> tuple[list[tuple[str, V
             if target.attribute == "color":
                 ambiguous |= bool(tokens & (COLORS | {"grey"}))
             else:
-                ambiguous |= any(t.isdecimal() or t in _NUMBERS for t in tokens)
+                ambiguous |= any(t.isdecimal() or t in COUNT_WORDS for t in tokens)
     return found, ambiguous
 
 
@@ -147,8 +121,8 @@ def verify_requirement(target: Target, reply: object, pages: Sequence[str]) -> R
     if not all(isinstance(page, str) for page in pages):
         raise TypeError("every page must be text")
 
-    parsed = _reply(reply)
-    if parsed is None:
+    parsed = parse_object(reply)
+    if parsed is None or parsed.keys() != {"expected_value", "page_id"}:
         return Requirement(target, "invalid_output")
 
     raw, page = parsed["expected_value"], parsed["page_id"]
