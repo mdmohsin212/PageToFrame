@@ -5,7 +5,6 @@ import tempfile
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
-from time import perf_counter
 
 from pagetoframe.contracts import Interval
 from pagetoframe.data.manifests import load_manifest
@@ -15,7 +14,7 @@ from pagetoframe.evaluation.video import decode_record
 from pagetoframe.media.decode import clip_duration
 from pagetoframe.models import detector, qwen, siglip
 from pagetoframe.verification.query import checked_windows, parse_question
-from pagetoframe.verification.runtime import PROTOCOL, load_pipeline, run_verification
+from pagetoframe.verification.runtime import PROTOCOL, load_pipeline, measure_cuda, run_verification
 from pagetoframe.video_qa.predict import predict_video
 
 
@@ -27,19 +26,6 @@ def _windows(text: str) -> dict[str, Interval]:
         return checked_windows({k: Interval(*v) for k, v in data.items()})
     except (TypeError, ValueError) as exc:
         raise argparse.ArgumentTypeError(f"invalid windows: {exc}") from exc
-
-
-def _measure(cuda, call):
-    cuda.synchronize(0)
-    cuda.reset_peak_memory_stats(0)
-    start = perf_counter()
-
-    result = call()
-    cuda.synchronize(0)
-    return result, {
-        "seconds": round(perf_counter() - start, 5),
-        "peak_allocated_gib": round(cuda.max_memory_allocated(0) / 2**30, 4),
-    }
 
 
 def _mug_check(run: dict, *, controlled: bool) -> bool:
@@ -95,7 +81,7 @@ def _run(args, cuda, cache: Path) -> dict:
 
     color = target.attribute == "color"
     retrieve = smoke or shown is None
-    (pipeline, model), loading = _measure(
+    (pipeline, model), loading = measure_cuda(
         cuda,
         lambda: load_pipeline(
             color=color,
@@ -127,7 +113,7 @@ def _run(args, cuda, cache: Path) -> dict:
         }
 
     def run(name, windows):
-        result, timing = _measure(
+        result, timing = measure_cuda(
             cuda, lambda: run_verification(pipeline, guide, video, question, shown=windows)
         )
         report["runs"][name] = {**result, **timing}
@@ -142,7 +128,7 @@ def _run(args, cuda, cache: Path) -> dict:
     if first["candidates_s"] != warm["candidates_s"]:
         raise RuntimeError("retrieval changed on warm cache")
     control = run("controlled", shown)
-    predictions, timing = _measure(
+    predictions, timing = measure_cuda(
         cuda,
         lambda: predict_video(
             video, qa, model, pipeline.encoder, cache_dir=cache, check_isolation=True

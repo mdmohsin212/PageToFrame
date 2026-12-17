@@ -223,3 +223,42 @@ def test_invalid_qa_output_rejected():
     model = SimpleNamespace(answer=lambda *a, **kw: bad)
     with pytest.raises(ValueError, match="constrained"):
         predict._predict(model, [], {"W01": Interval(0, 4)}, adapted=False)
+
+
+def test_dev_resume_is_bound_to_inputs_and_detects_changed_predictions(tmp_path):
+    from pagetoframe.evaluation.run_dev import _checkpoint, _resume
+
+    path = tmp_path / "progress.json"
+    identity = {"package": "v1", "manifest": "fixture"}
+    jobs = {"J01": {}, "J02": {}}
+    rows = {"J01": {"verdict": "Mismatch"}}
+    assert _resume(path, identity, jobs) == {}
+    _checkpoint(path, identity, rows)
+    assert _resume(path, identity, jobs) == rows
+    with pytest.raises(ValueError, match="checkpoint"):
+        _resume(path, dict(identity, manifest="new"), jobs)
+    with pytest.raises(ValueError, match="unexpected"):
+        _resume(path, identity, {"J02": {}})
+    path.write_text(path.read_text().replace("Mismatch", "Match"))
+    with pytest.raises(ValueError, match="corrupted"):
+        _resume(path, identity, jobs)
+
+
+def test_detector_batch_summary_compares_each_scene_with_batch_two():
+    from pagetoframe.evaluation.run_dev import _batch_summary
+
+    rows = [
+        dict(
+            scene="V01",
+            frames=12,
+            seconds=2,
+            peak_allocated_gib=3.5,
+            batch=size,
+            accepted_s=[] if size == 4 else [1.5],
+        )
+        for size in (1, 2, 4)
+    ]
+    summary = _batch_summary(rows)
+    assert summary["2"]["frames_per_s"] == 6
+    assert summary["1"]["different_hit_times"] == []
+    assert summary["4"]["different_hit_times"] == ["V01"]

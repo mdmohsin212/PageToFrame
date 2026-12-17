@@ -113,3 +113,81 @@ def test_swaps_require_both_correct_evidence_and_a_verdict_flip(guide_swap):
     assert swap_counts(rows, [[1, 2]], guide_swap=guide_swap) == ([1, 1], [0, 1])
     with pytest.raises(ValueError, match="swap pair"):
         swap_counts(rows, [[1, 2], [2, 1]], guide_swap=guide_swap)
+
+
+def test_development_scores_require_real_evidence_not_just_a_verdict():
+    from pagetoframe.evaluation.reliability import evaluate
+
+    scene = {"question": "What color is the cap?", "value": "blue", "evidence_s": [6, 8]}
+    plan = {
+        "scenes": {"V01": scene, "V02": dict(scene, value=None, evidence_s=None)},
+        "guides": {"G01": {"value": "blue", "page": "P2"}},
+        "cases": [["G01", "V01", "Match"], ["G01", "V02", MISSING]],
+        "guide_pairs": [],
+        "clip_pairs": [],
+    }
+    doc = {"status": "verified", "value": "blue", "page_id": "P2"}
+    hits = [dict(subject="cap", time_s=t, score=0.92, bbox_xyxy=[1, 2, 12, 12]) for t in (6.5, 7.5)]
+    obs = dict(
+        status="verified",
+        value="blue",
+        hits=hits,
+        window=dict(window_id="W03", interval=dict(start_s=4, end_s=8)),
+    )
+    missing = dict(status="not_observed", value=None, hits=[], window=None)
+    predictions = {
+        "J01": dict(
+            verdict="Match",
+            requirement=doc,
+            observation=obs,
+            candidates_s={"W03": [4, 8]},
+            observer_ids=["W03"],
+        ),
+        "J02": dict(verdict=MISSING, requirement=doc.copy(), observation=missing),
+    }
+    assert evaluate(plan, predictions)["all_checks"] == [2, 2]
+    hits[1]["time_s"] = 5.5
+    assert evaluate(plan, predictions)["J1"]["grounded"] == [0, 1]
+    hits[1]["time_s"] = 7.5
+    predictions["J01"]["observer_ids"] = []
+    missing["status"] = "invalid_output"
+    scores = evaluate(plan, predictions)
+    assert scores["J1"]["verdict_only"] == [2, 2]
+    assert scores["failed"] == ["J01", "J02"]
+    predictions["J02"]["requirement"]["page_id"] = "P1"
+    predictions["J02"]["verdict"] = "Mismatch"
+    scores = evaluate(plan, predictions)
+    assert scores["D1_checked"] == [0, 1]
+    assert scores["J1"]["confident_on_missing"] == ["J02"]
+    with pytest.raises(ValueError, match="incomplete"):
+        evaluate(plan, {"J01": predictions["J01"]})
+
+
+def test_development_zero_people_and_missing_rule_have_different_semantics():
+    from pagetoframe.evaluation.reliability import evaluate
+
+    plan = dict(
+        scenes={"V01": dict(question="How many people are visible?", value=0, evidence_s="all")},
+        guides={"G01": dict(value=None, page=None)},
+        cases=[["G01", "V01", MISSING]],
+        guide_pairs=[],
+        clip_pairs=[],
+    )
+    run = dict(
+        verdict=MISSING,
+        requirement=dict(status="missing_rule", value=None, page_id=None),
+        candidates_s={"W01": [0, 4]},
+        observer_ids=["W01"],
+        observation=dict(
+            status="verified",
+            value=0,
+            hits=[],
+            window=dict(window_id="W01", interval=dict(start_s=0, end_s=4)),
+        ),
+    )
+    assert evaluate(plan, {"J01": run})["J1"]["strict_missing"] == [1, 1]
+    run["requirement"]["status"] = "unverified_source"
+    assert evaluate(plan, {"J01": run})["J1"]["strict_missing"] == [0, 1]
+    run["requirement"]["status"] = "missing_rule"
+    run["observation"]["value"] = False
+    assert evaluate(plan, {"J01": run})["failed"] == ["J01"]

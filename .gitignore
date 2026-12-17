@@ -3,6 +3,7 @@
 !/data/README.md
 /raw/
 /manifests/
+/verification_dev_v2.json
 /processed/
 /cache/
 /assets/demo/**

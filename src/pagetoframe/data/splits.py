@@ -109,7 +109,9 @@ def _check_clips(root: Path, paths: Collection[str]) -> None:
             raise FileNotFoundError(f"missing clip: {path}")
 
 
-def audit_splits(root: Path, *, check_clips: bool = False) -> dict[str, int]:
+def audit_splits(
+    root: Path, *, check_clips: bool = False, new_dev: Collection[str] = ()
+) -> dict[str, int]:
     manifests = load_video_splits(root)
     groups: dict[str, set[str]] = {name: set(m.sources) for name, m in manifests.items()}
     joint = _joint_sources(root)
@@ -122,6 +124,9 @@ def audit_splits(root: Path, *, check_clips: bool = False) -> dict[str, int]:
     validate_disjoint(groups)
     non_pilot = {name: ids for name, ids in groups.items() if name != "pilot"}
     validate_disjoint({"joint_dev": dev_ids, **non_pilot})
+    if new_dev:
+        previous = set().union(*groups.values(), dev_ids)
+        validate_disjoint({"previous": previous, "new_dev": new_dev})
 
     if check_clips:
         for manifest in manifests.values():

@@ -1,6 +1,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 
 from pagetoframe.contracts import Interval
 from pagetoframe.documents.reader import DocumentReader
@@ -10,6 +11,19 @@ from pagetoframe.verification.pipeline import Frames, VerificationPipeline
 
 DEV_POLICY = PresencePolicy(min_frames=2, min_score=0.5, min_span_s=0.5)
 PROTOCOL = "verification-dev-v2"
+
+
+def measure_cuda(cuda, call: Callable):
+    cuda.synchronize(0)
+    cuda.reset_peak_memory_stats(0)
+    start = perf_counter()
+
+    result = call()
+    cuda.synchronize(0)
+    return result, {
+        "seconds": round(perf_counter() - start, 5),
+        "peak_allocated_gib": round(cuda.max_memory_allocated(0) / 2**30, 4),
+    }
 
 
 class VideoObserver:

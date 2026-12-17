@@ -76,6 +76,14 @@ def test_audit_allows_development_to_reuse_pilot_clips(project: Path) -> None:
     assert audit_splits(project) == {"pilot": 1, "val": 1, "train": 1, "test": 1, "joint_test": 1}
 
 
+def test_new_clip_cannot_overlap_any_previous_split(project: Path) -> None:
+    put(project / DEV_RESULTS, {"video_ids": ["66"]})
+    audit_splits(project, new_dev=["77"])
+    for vid in ("11", "22", "33", "44", "55", "66"):
+        with pytest.raises(ValueError, match="new_dev"):
+            audit_splits(project, new_dev=[vid])
+
+
 def test_overlap_is_by_video_even_when_questions_are_different(project: Path) -> None:
     path = project / FILES["test"]
     row = json.loads(path.read_bytes())
