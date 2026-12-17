@@ -18,6 +18,17 @@ content-type = "text/markdown"
 documents = ["PyMuPDF>=1.26.6,<2"]
 evaluation = ["numpy>=2,<3"]
 media = ["av==16.0.1", "Pillow>=10,<13", "numpy>=2,<3"]
+inference = [
+    "pagetoframe[documents,media]",
+    "torch>=2.6,<3",
+    "torchvision>=0.21",
+    "transformers==4.57.3",
+    "accelerate==1.12.0",
+    "bitsandbytes==0.49.2",
+    "peft==0.18.0",
+    "sentencepiece>=0.2",
+    "scipy>=1.11",
+]
 dev = [
     "pagetoframe[documents,evaluation,media]",
     "pytest>=8,<10",

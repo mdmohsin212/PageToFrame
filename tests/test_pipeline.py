@@ -23,7 +23,6 @@ def guide(path, text):
 
 
 def clip(path, color="white"):
-    # A real lossless container with an exact 8 fps clock. No asset downloads.
     with av.open(str(path), "w") as video:
         stream = video.add_stream("ffv1", rate=8)
         stream.width, stream.height, stream.pix_fmt = 48, 32, "bgr0"
@@ -212,3 +211,32 @@ def test_configuration_and_decode_errors_are_not_silent_abstentions(inputs):
 
     with pytest.raises(RuntimeError, match="observer unavailable"):
         replace(pipeline, observer=broken).verify(*inputs, "How many people are visible?")
+
+
+def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeypatch):
+    from pagetoframe.verification import runtime
+
+    def model(content):
+        if content[0]["text"] == "Page P1":
+            assert max(content[1]["image"].size) == 1152
+            return '{"expected_value":"white","page_id":"1"}'
+        assert content[0]["text"] == "Window W02"
+        assert "blue" not in content[-1]["text"]
+        return '{"observed_value":"white","evidence_window_id":"W02"}'
+
+    monkeypatch.setattr(runtime.qwen.Qwen, "load", lambda adapter: model)
+    monkeypatch.setattr(runtime.detector.GroundingDino, "load", lambda size: detect)
+    monkeypatch.setattr(runtime.siglip.SigLIP, "load", fail)
+    pipeline, shared = runtime.load_pipeline(color=True, retrieval=False, cache_dir=None)
+    assert shared is model
+    result = runtime.run_verification(pipeline, *inputs, "Is the cap blue?", shown=SHOWN)
+    assert result["mode"] == "controlled"
+    assert result["requirement"]["page_id"] == "P1"
+    assert result["observation"]["window"]["interval"] == {"start_s": 4, "end_s": 8}
+    assert result["verdict"] == "Match"
+    empty = replace(pipeline, detector=lambda *a: [])
+    missing = runtime.run_verification(empty, *inputs, "Is the cap blue?", shown=SHOWN)
+    assert missing["observation"]["window"] is None
+    assert missing["verdict"] == "Insufficient evidence"
+    with pytest.raises(ValueError, match="encoder"):
+        runtime.run_verification(pipeline, *inputs, "Is the cap blue?")

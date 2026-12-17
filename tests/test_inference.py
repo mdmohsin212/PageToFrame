@@ -1,0 +1,225 @@
+import argparse
+import json
+import sys
+from contextlib import contextmanager, nullcontext
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from pagetoframe import __main__ as cli
+from pagetoframe.contracts import Interval
+from pagetoframe.data.manifests import VideoQuestion
+from pagetoframe.media.decode import Frame
+from pagetoframe.media.windows import window_grid
+from pagetoframe.models import detector, qwen
+from pagetoframe.verification.runtime import VideoObserver
+from pagetoframe.video_qa import predict
+
+
+@pytest.fixture
+def fake_torch(monkeypatch):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
+
+
+class Batch(dict):
+    input_ids = np.array([[7, 9]])
+
+    def to(self, device):
+        return self
+
+
+class Tokenizer:
+    def encode(self, text, add_special_tokens):
+        assert not add_special_tokens
+        return list(text.encode())
+
+    def decode(self, ids, skip_special_tokens):
+        assert skip_special_tokens
+        return bytes(ids.tolist()).decode()
+
+
+def test_grammar_only_permits_complete_choices_after_prompt():
+    allowed = qwen._allowed(Tokenizer(), ["AB", "AC", "Z"], 0, 2)
+
+    def follow(s):
+        return allowed(0, np.array([7, 9, *s.encode()]))
+
+    assert follow("") == [65, 90]
+    assert follow("A") == [66, 67]
+    assert follow("AC") == [0]
+    with pytest.raises(KeyError):
+        follow("AX")
+    with pytest.raises(ValueError):
+        qwen._allowed(Tokenizer(), ["a" * 64], 0, 2)
+
+
+def test_adapter_scope_restores_on_generate_error(fake_torch):
+    calls = []
+
+    class Model:
+        device = "cpu"
+        active = True
+        generation_config = SimpleNamespace(eos_token_id=[0])
+
+        @contextmanager
+        def disable_adapter(self):
+            self.active = False
+            try:
+                yield
+            finally:
+                self.active = True
+
+        def generate(self, **kwargs):
+            calls.append(self.active)
+            assert kwargs["do_sample"] is False
+            if len(calls) == 3:
+                raise RuntimeError("generate failed")
+            return np.array([[7, 9, 65]])
+
+    model = Model()
+    processor = SimpleNamespace(tokenizer=Tokenizer(), apply_chat_template=lambda *a, **kw: Batch())
+    engine = qwen.Qwen(processor, model, has_adapter=True)
+    assert engine([]) == "A"
+    assert engine.answer([], ["A"], adapted=True) == "A"
+    with pytest.raises(RuntimeError, match="generate failed"):
+        engine.answer([], ["A"], adapted=False)
+    assert model.active
+    assert engine([]) == "A"
+    assert calls == [False, True, False, False]
+    with pytest.raises(ValueError):
+        qwen.Qwen(processor, model).answer([], ["A"], adapted=True)
+
+
+def test_wrong_adapter_is_rejected_before_loading_weights(tmp_path):
+    (tmp_path / "adapter_config.json").write_text("{}")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        qwen.verify_adapter(tmp_path)
+
+
+def test_detector_batches_keep_timestamps_and_best_bounded_box(fake_torch):
+    sizes = []
+
+    class Processor:
+        def __call__(self, images, text, return_tensors):
+            sizes.append(len(images))
+            assert text == [["a coffee mug"] for _ in images]
+            return Batch()
+
+        def post_process_grounded_object_detection(self, *args, target_sizes, **kwargs):
+            assert target_sizes == [(12, 16)] * len(target_sizes)
+            return [
+                {"scores": np.array([0.6, 0.9]), "boxes": np.array([[0, 0, 5, 5], [-1, 3, 17, 10]])}
+                for _ in target_sizes
+            ]
+
+    class Model:
+        device = "cpu"
+
+        def __call__(self, **kwargs):
+            return None
+
+    d = detector.GroundingDino(Processor(), Model())
+    hits = d("mug", {t: Image.new("RGB", (16, 12)) for t in (2.1, 1.2, 0.5)})
+    assert sizes == [2, 1]
+    assert [h.time_s for h in hits] == [0.5, 1.2, 2.1]
+    assert all(h.bbox_xyxy == (0, 3, 16, 10) for h in hits)
+
+
+@pytest.mark.parametrize("box", [[1, 0, 1, 5], [-10, -10, -2, -2]])
+def test_degenerate_boxes_are_not_evidence(box):
+    hit = {"scores": np.array([0.9]), "boxes": np.array([box])}
+    assert detector._best("cap", 1.0, (32, 32), hit) is None
+
+
+def test_observer_receives_only_visible_ids_and_images():
+    frame = Frame(1.5, 1.51, Image.new("RGB", (24, 24)))
+    items = VideoObserver(lambda x: x)("Neutral question", {"W03": (frame,)})
+    assert items == [
+        {"type": "text", "text": "Window W03"},
+        {"type": "image", "image": frame.image},
+        {"type": "text", "text": "Neutral question"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"W01":[0,4],"W01":[1,5]}',
+        '{"W05":[1,5]}',
+        '{"W01":[0,0]}',
+        '{"W01":[0,1,2]}',
+        '{"W01":[0,true]}',
+        '{"W01":[0,NaN]}',
+        "{}",
+    ],
+)
+def test_cli_rejects_malformed_windows(text):
+    with pytest.raises(argparse.ArgumentTypeError):
+        cli._windows(text)
+
+
+def test_smoke_checks_grounding_not_only_the_verdict():
+    run = {
+        "verdict": "Match",
+        "requirement": {"page_id": "P1", "value": "white"},
+        "observation": {
+            "value": "white",
+            "window": {"window_id": "W01"},
+            "hits": [{"time_s": 2.5}],
+        },
+    }
+    assert not cli._mug_check(run, controlled=True)
+    assert not cli._mug_check(run, controlled=False)
+    run["observation"]["hits"][0]["time_s"] = 9.5
+    assert cli._mug_check(run, controlled=False)
+
+
+def test_qa_reuses_identical_prompt_and_checks_post_adapter_output(monkeypatch, tmp_path):
+    question = VideoQuestion("9", "1", "9.mp4", "Who?", tuple("abcde"))
+    pool = window_grid(14)
+    shown = {f"W{i:02d}": w for i, w in enumerate(pool[:4], 1)}
+    monkeypatch.setattr(predict, "build_index", lambda *a, **k: SimpleNamespace(pool=pool))
+
+    def retrieve(index, encoder, questions, benchmark):
+        assert questions == ["Who?"] and benchmark
+        return [shown]
+
+    monkeypatch.setattr(predict, "retrieve", retrieve)
+    image = Image.new("RGB", (8, 8))
+
+    def decode(path, windows):
+        return {wid: (Frame(0.5, 0.52, image),) for wid in windows}
+
+    monkeypatch.setattr(predict, "decode_windows", decode)
+    calls = []
+
+    class Model:
+        has_adapter = True
+
+        def answer(self, prompt, choices, *, adapted):
+            calls.append((prompt, adapted))
+            assert "0.52s" in prompt[1]["text"]
+            assert len(choices) == 20
+            return choices[-1 if adapted or len(calls) == 8 else 0]
+
+    def run():
+        return predict.predict_video(
+            tmp_path / "9.mp4", question, Model(), None, check_isolation=True
+        )
+
+    result = run()
+    assert calls[1][0] is calls[2][0] is calls[3][0]
+    assert [a for _, a in calls] == [False, False, True, False]
+    assert result["M2"]["shown"] == result["M3_1000"]["shown"]
+    assert result["M3_1000"]["interval_s"] == [6, 10]
+    with pytest.raises(RuntimeError, match="base prediction"):
+        run()
+
+
+def test_invalid_qa_output_rejected():
+    bad = json.dumps({"answer_id": "A", "evidence_window_id": "W02"})
+    model = SimpleNamespace(answer=lambda *a, **kw: bad)
+    with pytest.raises(ValueError, match="constrained"):
+        predict._predict(model, [], {"W01": Interval(0, 4)}, adapted=False)

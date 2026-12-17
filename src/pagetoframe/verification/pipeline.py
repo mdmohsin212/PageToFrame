@@ -78,7 +78,7 @@ class VerificationPipeline:
     encoder: Encoder | None = None
     cache_dir: Path | None = None
 
-    def _windows(
+    def select_windows(
         self, video: Path, target: Target, shown: Mapping[str, Interval] | None
     ) -> dict[str, Interval]:
         if shown is not None:
@@ -103,7 +103,7 @@ class VerificationPipeline:
     ) -> VerificationResult:
         target = parse_question(question)
         pages = read_pdf_pages(guide)
-        windows = self._windows(Path(video), target, shown)
+        windows = self.select_windows(Path(video), target, shown)
         detections = None
 
         if target.attribute == "color":
