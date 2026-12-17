@@ -2,6 +2,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from math import ceil, floor
 from pathlib import Path
+from statistics import fmean
+from time import perf_counter
 from types import MappingProxyType
 
 from PIL import Image
@@ -13,7 +15,12 @@ from pagetoframe.media.windows import window_grid
 from pagetoframe.retrieval.index import Encoder, build_index, retrieve
 from pagetoframe.retrieval.selection import uniform
 from pagetoframe.verification.comparator import compare_evidence
-from pagetoframe.verification.evidence import Detection, PresencePolicy, check_presence
+from pagetoframe.verification.evidence import (
+    Detection,
+    PresenceCheck,
+    PresencePolicy,
+    check_presence,
+)
 from pagetoframe.verification.query import (
     checked_windows,
     observer_prompt,
@@ -46,7 +53,9 @@ def _color_evidence(
     frames: Frames,
     detector: Detector,
     policy: PresencePolicy,
-) -> tuple[dict[str, tuple[Frame, ...]], dict[str, tuple[Detection, ...]]]:
+    *,
+    strongest_only: bool,
+) -> tuple[dict[str, tuple[Frame, ...]], dict[str, PresenceCheck]]:
     unique = {f.time_s: f.image for group in frames.values() for f in group}
     hits = tuple(detector(subject, MappingProxyType(unique)))
 
@@ -57,16 +66,41 @@ def _color_evidence(
         if hit.bbox_xyxy[2] > image.width or hit.bbox_xyxy[3] > image.height:
             raise ValueError("detector box outside sampled image")
 
-    crops, detections = {}, {}
+    checks = {}
     for wid, group in frames.items():
-        by_time = {f.time_s: f for f in group}
-        detections[wid] = tuple(h for h in hits if h.time_s in by_time)
-        support = check_presence(
-            subject=subject, window_id=wid, shown=shown, detections=detections, policy=policy
+        times = {f.time_s for f in group}
+        checks[wid] = check_presence(
+            subject=subject,
+            window_id=wid,
+            shown=shown,
+            detections={wid: tuple(h for h in hits if h.time_s in times)},
+            policy=policy,
         )
-        if support.supported:
-            crops[wid] = tuple(_crop(by_time[h.time_s], h) for h in support.hits)
-    return crops, detections
+
+    eligible = [wid for wid, check in checks.items() if check.supported]
+    if strongest_only and eligible:
+
+        def strength(wid: str) -> tuple[int, float]:
+            accepted = checks[wid].hits
+            return len(accepted), fmean(hit.score for hit in accepted)
+
+        eligible = [max(eligible, key=strength)]
+
+    crops = {}
+    for wid in eligible:
+        by_time = {f.time_s: f for f in frames[wid]}
+        crops[wid] = tuple(_crop(by_time[h.time_s], h) for h in checks[wid].hits)
+    return crops, checks
+
+
+@dataclass(frozen=True, slots=True)
+class VerificationRun:
+    result: VerificationResult
+    candidates: Mapping[str, Interval]
+    color_support: Mapping[str, PresenceCheck]
+    observer_ids: tuple[str, ...]
+    selection_s: float
+    verification_s: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,19 +135,35 @@ class VerificationPipeline:
         *,
         shown: Mapping[str, Interval] | None = None,
     ) -> VerificationResult:
+        return self.verify_detailed(guide, video, question, shown=shown).result
+
+    def verify_detailed(
+        self,
+        guide: Path | str,
+        video: Path | str,
+        question: str,
+        *,
+        shown: Mapping[str, Interval] | None = None,
+    ) -> VerificationRun:
         target = parse_question(question)
-        pages = read_pdf_pages(guide)
+        start = perf_counter()
         windows = self.select_windows(Path(video), target, shown)
-        detections = None
+        ranked = perf_counter()
+        pages = read_pdf_pages(guide)
+        checks: dict[str, PresenceCheck] = {}
+        frames = decode_windows(video, windows)
 
         if target.attribute == "color":
             if self.detector is None or self.policy is None:
                 raise ValueError("color verification requires a detector and a presence policy")
-            frames, detections = _color_evidence(
-                target.subject, windows, decode_windows(video, windows), self.detector, self.policy
+            frames, checks = _color_evidence(
+                target.subject,
+                windows,
+                frames,
+                self.detector,
+                self.policy,
+                strongest_only=shown is None,
             )
-        else:
-            frames = decode_windows(video, windows)
 
         visible = {wid: windows[wid] for wid in frames}
         if visible:
@@ -122,12 +172,20 @@ class VerificationPipeline:
         else:
             observation = {"observed_value": None, "evidence_window_id": None}
 
-        return compare_evidence(
+        result = compare_evidence(
             target,
             pages=pages,
             document_reply=self.reader(Path(guide), target),
             video_reply=observation,
             shown=visible or windows,
-            detections=detections,
+            detections={wid: check.hits for wid, check in checks.items()} if checks else None,
             policy=self.policy,
+        )
+        return VerificationRun(
+            result=result,
+            candidates=MappingProxyType(windows),
+            color_support=MappingProxyType(checks),
+            observer_ids=tuple(visible),
+            selection_s=ranked - start,
+            verification_s=perf_counter() - ranked,
         )

@@ -1,20 +1,15 @@
-"""Full-clip or controlled verification with the same reader and neutral observer."""
-
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from pathlib import Path
-from time import perf_counter
 
 from pagetoframe.contracts import Interval
 from pagetoframe.documents.reader import DocumentReader
 from pagetoframe.models import detector, qwen, siglip
 from pagetoframe.verification.evidence import PresencePolicy
 from pagetoframe.verification.pipeline import Frames, VerificationPipeline
-from pagetoframe.verification.query import parse_question
 
-# Development operating point. Do not use it to rescore the frozen Notebook 09 results.
 DEV_POLICY = PresencePolicy(min_frames=2, min_score=0.5, min_span_s=0.5)
-PROTOCOL = "verification-dev-v1"
+PROTOCOL = "verification-dev-v2"
 
 
 class VideoObserver:
@@ -57,18 +52,21 @@ def run_verification(
     *,
     shown: Mapping[str, Interval] | None = None,
 ) -> dict:
-    """Keep candidate intervals separate from the verified observation citation."""
-    target = parse_question(question)
     if shown is None and pipeline.encoder is None:
         raise ValueError("full-clip verification requires an encoder")
-    start = perf_counter()
-    windows = pipeline.select_windows(video, target, shown)
-    ranked = perf_counter()
-    result = pipeline.verify(guide, video, question, shown=windows)
+    run = pipeline.verify_detailed(guide, video, question, shown=shown)
     return {
         "mode": "controlled" if shown is not None else "R4_hybrid",
-        "candidates_s": {wid: [w.start_s, w.end_s] for wid, w in windows.items()},
-        "selection_s": round(ranked - start, 6),
-        "verification_s": round(perf_counter() - ranked, 6),
-        **asdict(result),
+        "candidates_s": {wid: [w.start_s, w.end_s] for wid, w in run.candidates.items()},
+        "observer_ids": list(run.observer_ids),
+        "color_support": {
+            wid: {
+                "status": check.status,
+                "hits": [{"time_s": h.time_s, "score": h.score} for h in check.hits],
+            }
+            for wid, check in run.color_support.items()
+        },
+        "selection_s": round(run.selection_s, 6),
+        "verification_s": round(run.verification_s, 6),
+        **asdict(run.result),
     }

@@ -158,14 +158,14 @@ def _run(args, cuda, cache: Path) -> dict:
     report["checks"] = {
         "repeatable_result": _decision(first) == _decision(warm),
         "controlled_match": _mug_check(control, controlled=True),
-        "full_match": _mug_check(first, controlled=False),
+        "full_match": all(_mug_check(run, controlled=False) for run in (first, warm)),
     }
     return report
 
 
 def _summary(report, output):
     print("Saved", output)
-    print(report["gpu"], "| model load", report["load"]["seconds"], "s")
+    print(report["protocol"], "|", report["gpu"], "| model load", report["load"]["seconds"], "s")
     for name, run in report["runs"].items():
         rule, seen = run["requirement"], run["observation"]
         window = seen["window"]
@@ -188,6 +188,12 @@ def _summary(report, output):
             "GiB",
             *run["reasons"],
         )
+        if run["color_support"]:
+            counts = {wid: len(row["hits"]) for wid, row in run["color_support"].items()}
+            print("  Frames per candidate", counts, "| shown", run["observer_ids"])
+        if name in ("full_cold", "full_warm"):
+            times = [hit["time_s"] for hit in seen["hits"]]
+            print("  Cited detections (s)", times, "| expected a hit in [8, 12)")
     if "benchmark" in report:
         for name, row in report["benchmark"]["systems"].items():
             print(name, row["answer_id"], row["evidence_window_id"], row["interval_s"])

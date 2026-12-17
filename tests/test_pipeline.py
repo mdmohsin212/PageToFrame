@@ -171,6 +171,66 @@ class NeutralEncoder:
         return np.ones((len(texts), 2), dtype=np.float32)
 
 
+class ColorEncoder(NeutralEncoder):
+    def encode_texts(self, texts):
+        assert texts == ["what is the main color of the cap?"]
+        return np.ones((len(texts), 2), dtype=np.float32)
+
+
+@pytest.mark.parametrize(
+    "early,late,expected",
+    [
+        ([0.99] * 2, [0.7] * 4, "W04"),
+        ([0.7] * 4, [0.99] * 2, "W01"),
+        ([0.99, 0.6, 0.6, 0.6], [0.8] * 4, "W04"),
+        ([0.8] * 4, [0.8] * 4, "W01"),
+        ([0.99], [0.4] * 4, None),
+    ],
+)
+def test_full_color_ranks_distinct_frames_before_asking_for_color(inputs, early, late, expected):
+    from pagetoframe.verification.runtime import run_verification
+
+    def detector(subject, images):
+        scores = {i + 0.5: s for i, s in enumerate(early)}
+        scores.update({i + 8.5: s for i, s in enumerate(late)})
+        hits = [Detection(subject, t, score, (1, 1, 10, 10)) for t, score in scores.items()]
+        return hits + [hits[0]] * 5
+
+    def observer(prompt, frames):
+        assert expected and list(frames) == [expected]
+        assert expected in prompt and "white" not in prompt
+        return {"observed_value": "blue", "evidence_window_id": expected}
+
+    pipeline = VerificationPipeline(reader, observer, detector, POLICY, encoder=ColorEncoder())
+    run = run_verification(pipeline, *inputs, "Is the cap white?")
+    assert len(run["candidates_s"]) == len(run["color_support"]) == 4
+    assert len(run["color_support"]["W01"]["hits"]) == len(early)
+    if expected is None:
+        assert run["color_support"]["W01"]["status"] == "weak_evidence"
+        assert run["observer_ids"] == []
+        assert run["verdict"] == "Insufficient evidence"
+    else:
+        assert run["observer_ids"] == [expected]
+        assert run["observation"]["window"]["window_id"] == expected
+        assert run["verdict"] == "Mismatch"
+
+
+def test_full_color_rejects_citation_to_supported_but_unshown_window(inputs):
+    def observer(prompt, frames):
+        assert list(frames) == ["W01"] and "W04" not in prompt
+        return {"observed_value": "white", "evidence_window_id": "W04"}
+
+    def detector(subject, images):
+        return [Detection(subject, t, 0.9, (1, 1, 10, 10)) for t in images]
+
+    run = VerificationPipeline(reader, observer, detector, POLICY).verify_detailed(
+        *inputs, "What color is the cap?"
+    )
+    assert run.color_support["W04"].supported
+    assert run.result.observation.status == "unknown_window"
+    assert run.result.verdict == "Insufficient evidence"
+
+
 def test_uniform_then_cached_retrieval_keep_hints_out_of_count_observer(inputs, tmp_path):
     _, video = inputs
     pdf = guide(tmp_path / "count.pdf", "Visible people count = 2")

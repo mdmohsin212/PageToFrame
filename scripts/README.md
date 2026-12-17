@@ -37,6 +37,10 @@ The smoke run reads the pilot manifest, video 2401167740, the replay mug guide a
 
 Full-video IDs are local to the shortlist. The mug check looks for a supported detection in the development interval at 8–12 seconds. A failed evidence check returns exit code 1 after saving the report. Inspect the report before drawing conclusions. Matching the base prediction on this one question is a smoke check. It cannot establish model accuracy or latency percentiles.
 
+In `verification-dev-v2`, both full-video runs must pass that same interval check. For color queries, the pipeline selects one supported window before asking Qwen for the color. It prefers more distinct frames with a qualifying detection, then higher mean detector score. Exact ties go to the earliest window. This development heuristic can miss a clearer view in another window. Controlled runs still show all supported windows. Count queries keep all candidates.
+
+Inspect `color_support` for each candidate's status, qualifying timestamps and scores. `observer_ids` lists the windows sent to Qwen. Only `observation.window` is the final citation. The reference interval and guide value play no part in selecting the window.
+
 ## Verify a guide and a video
 
 From a local checkout with CUDA, install the inference dependencies once.
