@@ -14,6 +14,7 @@ from pagetoframe.data.manifests import VideoQuestion
 from pagetoframe.media.decode import Frame
 from pagetoframe.media.windows import window_grid
 from pagetoframe.models import detector, qwen
+from pagetoframe.verification.results import Target
 from pagetoframe.verification.runtime import VideoObserver
 from pagetoframe.video_qa import predict
 
@@ -135,7 +136,17 @@ def test_degenerate_boxes_are_not_evidence(box):
 
 def test_observer_receives_only_visible_ids_and_images():
     frame = Frame(1.5, 1.51, Image.new("RGB", (24, 24)))
-    items = VideoObserver(lambda x: x)("Neutral question", {"W03": (frame,)})
+
+    def answer(items, choices, *, adapted, integer_prefix):
+        assert not adapted
+        assert integer_prefix is None
+        pairs = [tuple(json.loads(s).values()) for s in choices]
+        assert ("white", "W03") in pairs and (None, None) in pairs
+        assert all((v is None and w is None) or (v is not None and w == "W03") for v, w in pairs)
+        return items
+
+    model = SimpleNamespace(answer=answer)
+    items = VideoObserver(model)(Target("cup", "color"), "Neutral question", {"W03": (frame,)})
     assert items == [
         {"type": "text", "text": "Window W03"},
         {"type": "image", "image": frame.image},
@@ -262,3 +273,34 @@ def test_detector_batch_summary_compares_each_scene_with_batch_two():
     assert summary["2"]["frames_per_s"] == 6
     assert summary["1"]["different_hit_times"] == []
     assert summary["4"]["different_hit_times"] == ["V01"]
+
+
+def test_count_grammar_keeps_zero_distinct_from_absence_and_allows_multiple_digits():
+    def answer(content, choices, *, adapted, integer_prefix):
+        assert not adapted and integer_prefix
+        allowed = qwen._allowed(Tokenizer(), choices, 0, 2, integer_prefix=integer_prefix)
+
+        def accepts(value, wid):
+            message = json.dumps({"observed_value": value, "evidence_window_id": wid})
+            ids = [42, 17]
+            for token in [*message.encode(), 0]:
+                if token not in allowed(0, np.array(ids)):
+                    return False
+                ids.append(token)
+            return True
+
+        for value in (0, 9, 10, 27, 101):
+            assert accepts(value, "W02")
+            assert accepts(value, "W04")
+        assert accepts(None, None)
+        for value, wid in ((None, "W02"), (0, None), (1, "W01"), (-1, "W02"), ("0", "W02")):
+            assert not accepts(value, wid)
+        after_zero = [42, 17, *(integer_prefix + "0").encode()]
+        assert not set(b"0123456789").intersection(allowed(0, np.array(after_zero)))
+        return "done"
+
+    frame = Frame(0.5, 0.5, Image.new("RGB", (24, 24)))
+    observer = VideoObserver(SimpleNamespace(answer=answer))
+    assert (
+        observer(Target("people", "count"), "count", {"W02": (frame,), "W04": (frame,)}) == "done"
+    )

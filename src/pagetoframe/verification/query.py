@@ -112,11 +112,15 @@ def observer_prompt(target: Target, shown: Mapping[str, Interval]) -> str:
     if target.attribute == "count":
         instruction = (
             "Use the largest simultaneous count in a single frame. "
-            "Never add counts across frames. Give a nonnegative integer."
+            "Never add counts across frames. Give a nonnegative integer. "
+            "If the view is clear and none are visible, give 0 and a supporting window ID. "
+            "An unclear view is different from a visible count of 0."
         )
     else:
         instruction = (
-            "Use the main body color. Ignore logos and stickers. Give a basic English color."
+            "Report the main exterior body color in one basic English word. "
+            "Ignore labels, logos, accessories and the background. "
+            "If the object or its body color is ambiguous, abstain."
         )
     return (
         f"{question}\n{instruction}\n"

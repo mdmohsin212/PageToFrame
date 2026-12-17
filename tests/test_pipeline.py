@@ -47,7 +47,7 @@ def reader(path, target):
     return {"expected_value": value, "page_id": 1}
 
 
-def observe(prompt, frames):
+def observe(target, prompt, frames):
     assert list(frames) == ["W02"]
     assert "W02" in prompt and "W01" not in prompt
     sample = frames["W02"][0]
@@ -71,10 +71,10 @@ def test_guide_swap_preserves_neutral_observer_input(inputs, tmp_path):
     blue = guide(tmp_path / "blue.pdf", "Use a blue cap.")
     seen = []
 
-    def observer(prompt, frames):
+    def observer(target, prompt, frames):
         assert "blue" not in prompt and "white" not in prompt
         seen.append((prompt, [f.image.tobytes() for f in frames["W02"]]))
-        return observe(prompt, frames)
+        return observe(target, prompt, frames)
 
     pipeline = VerificationPipeline(reader, observer, detect, POLICY)
     a = pipeline.verify(white, video, "Is the cap blue?", shown=SHOWN)
@@ -133,7 +133,7 @@ def test_overlapping_windows_do_not_duplicate_detector_calls_or_hits(inputs):
         assert sorted(images) == [0.5, 1.5, 2.5, 3.5, 4.5, 5.5]
         return [Detection(subject, t, 0.9, (1, 1, 10, 10)) for t in (2.5, 3.5, 4.5)]
 
-    def observer(prompt, frames):
+    def observer(target, prompt, frames):
         assert [f.time_s for f in frames["W01"]] == [2.5, 3.5]
         assert [f.time_s for f in frames["W02"]] == [2.5, 3.5, 4.5]
         return {"observed_value": "white", "evidence_window_id": "W02"}
@@ -196,7 +196,7 @@ def test_full_color_ranks_distinct_frames_before_asking_for_color(inputs, early,
         hits = [Detection(subject, t, score, (1, 1, 10, 10)) for t, score in scores.items()]
         return hits + [hits[0]] * 5
 
-    def observer(prompt, frames):
+    def observer(target, prompt, frames):
         assert expected and list(frames) == [expected]
         assert expected in prompt and "white" not in prompt
         return {"observed_value": "blue", "evidence_window_id": expected}
@@ -216,7 +216,7 @@ def test_full_color_ranks_distinct_frames_before_asking_for_color(inputs, early,
 
 
 def test_full_color_rejects_citation_to_supported_but_unshown_window(inputs):
-    def observer(prompt, frames):
+    def observer(target, prompt, frames):
         assert list(frames) == ["W01"] and "W04" not in prompt
         return {"observed_value": "white", "evidence_window_id": "W04"}
 
@@ -235,7 +235,7 @@ def test_uniform_then_cached_retrieval_keep_hints_out_of_count_observer(inputs, 
     _, video = inputs
     pdf = guide(tmp_path / "count.pdf", "Visible people count = 2")
 
-    def observer(prompt, frames):
+    def observer(target, prompt, frames):
         assert "three" not in prompt and "two" not in prompt
         assert list(frames) == ["W01", "W02", "W03", "W04"]
         assert sum(map(len, frames.values())) == 16
@@ -284,6 +284,18 @@ def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeyp
         assert "blue" not in content[-1]["text"]
         return '{"observed_value":"white","evidence_window_id":"W02"}'
 
+    def answer(content, choices, *, adapted, integer_prefix=None):
+        assert not adapted
+        if "present" in choices:
+            assert "blue" not in content[-1]["text"]
+            assert len(content) == 9
+            assert content[0]["image"].size == (48, 32)
+            assert content[1]["image"].size == (14, 14)
+            return "present"
+        assert all("W01" not in option for option in choices)
+        return model(content)
+
+    model.answer = answer
     monkeypatch.setattr(runtime.qwen.Qwen, "load", lambda adapter: model)
     monkeypatch.setattr(runtime.detector.GroundingDino, "load", lambda size: detect)
     monkeypatch.setattr(runtime.siglip.SigLIP, "load", fail)
@@ -291,6 +303,8 @@ def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeyp
     assert shared is model
     result = runtime.run_verification(pipeline, *inputs, "Is the cap blue?", shown=SHOWN)
     assert result["mode"] == "controlled"
+    assert "raw_replies" not in result
+    assert result["subject_checks"] == {"W02": "present"}
     assert result["requirement"]["page_id"] == "P1"
     assert result["observation"]["window"]["interval"] == {"start_s": 4, "end_s": 8}
     assert result["verdict"] == "Match"
@@ -300,3 +314,78 @@ def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeyp
     assert missing["verdict"] == "Insufficient evidence"
     with pytest.raises(ValueError, match="encoder"):
         runtime.run_verification(pipeline, *inputs, "Is the cap blue?")
+
+
+@pytest.mark.parametrize("status", ["different", "unclear"])
+def test_a_repeated_false_detection_cannot_authorize_a_color(inputs, status):
+    from pagetoframe.verification.runtime import run_verification
+
+    def check(subject, pairs):
+        assert subject == "cap" and len(pairs) == 4
+        assert all(scene.time_s == crop.time_s for scene, crop in pairs)
+        return status
+
+    pipeline = VerificationPipeline(reader, fail, detect, POLICY, check_subject=check)
+    run = run_verification(pipeline, *inputs, "Is the cap blue?", shown=SHOWN, include_replies=True)
+    assert run["subject_checks"] == {"W02": status}
+    assert run["color_support"]["W02"]["status"] == "supported"
+    assert run["observer_ids"] == []
+    assert run["raw_replies"]["video"] is None
+    assert run["observation"]["status"] == "not_observed"
+    assert run["observation"]["window"] is None
+    assert run["verdict"] == "Insufficient evidence"
+
+
+def test_controlled_color_excludes_only_the_rejected_subject(inputs):
+    def detector(subject, images):
+        return [Detection(subject, t, 0.9, (10, 10, 20, 20)) for t in images]
+
+    def check(subject, pairs):
+        return "present" if pairs[0][0].time_s >= 4 else "different"
+
+    pipeline = VerificationPipeline(reader, observe, detector, POLICY, check_subject=check)
+    run = pipeline.verify_detailed(*inputs, "What color is the cap?", shown=SHOWN)
+    assert run.subject_checks == {"W01": "different", "W02": "present"}
+    assert run.observer_ids == ("W02",)
+    assert run.result.verdict == "Match"
+
+
+@pytest.mark.parametrize(
+    ("text", "second", "expected"),
+    [
+        ("Use a white hat.", None, "missing_rule"),
+        ("Use a white cap.", None, "unverified_source"),
+        ("Use a white hat.", "white", "unverified_source"),
+        ("Use a white cap.", "white", "verified"),
+    ],
+)
+def test_one_document_recheck_still_requires_independent_source_support(
+    inputs, tmp_path, text, second, expected
+):
+    from pagetoframe.verification.runtime import run_verification
+
+    pdf = guide(tmp_path / "other.pdf", text)
+    first = {"expected_value": "red", "page_id": "P1"}
+    retry = {"expected_value": second, "page_id": None if second is None else "P1"}
+    pipeline = VerificationPipeline(
+        lambda *_: first,
+        observe,
+        detect,
+        POLICY,
+        recheck_document=lambda *_: retry,
+    )
+    run = run_verification(
+        pipeline, pdf, inputs[1], "What color is the cap?", shown=SHOWN, include_replies=True
+    )
+    assert run["requirement"]["status"] == expected
+    assert run["raw_replies"]["document"] == [first, retry]
+    assert run["raw_replies"]["video"]["observed_value"] == "white"
+    assert run["verdict"] == ("Match" if expected == "verified" else "Insufficient evidence")
+
+
+def test_recheck_does_not_override_conflicting_rules_or_verified_rules(inputs, tmp_path):
+    both = guide(tmp_path / "both.pdf", "Use a white cap.\nUse a red cap.")
+    pipeline = VerificationPipeline(reader, observe, detect, POLICY, recheck_document=fail)
+    assert pipeline.verify(*inputs, "What color is the cap?", shown=SHOWN).verdict == "Match"
+    conflict = pipeline.verify(both, inputs[1], "What color is the cap?", shown=SHOWN)
+    assert conflict.requirement.status == "conflicting_rules"

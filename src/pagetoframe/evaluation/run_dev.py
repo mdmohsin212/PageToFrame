@@ -18,6 +18,7 @@ from pagetoframe.models import detector, qwen, siglip
 from pagetoframe.verification.query import parse_question
 from pagetoframe.verification.runtime import (
     DEV_POLICY,
+    INFERENCE_REVISION,
     PROTOCOL,
     load_pipeline,
     measure_cuda,
@@ -35,6 +36,7 @@ def _identity(plan, work, cuda):
     }
     return {
         "protocol": PROTOCOL,
+        "inference_revision": INFERENCE_REVISION,
         "manifest": json_digest(plan),
         "package": json_digest(code),
         "pdfs": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in work.glob("*.pdf")},
@@ -146,10 +148,13 @@ def _request_summary(saved: dict) -> dict:
     return summary
 
 
-def run(root: Path, plan: dict, work: Path, *, check_only: bool = False) -> None:
+def run(
+    root: Path, plan: dict, work: Path, *, check_only: bool = False, skip_probe: bool = False
+) -> None:
     jobs = prepare(root, plan, work)
     print(
         PROTOCOL,
+        INFERENCE_REVISION,
         "|",
         len(plan["scenes"]),
         "clips |",
@@ -187,8 +192,10 @@ def run(root: Path, plan: dict, work: Path, *, check_only: bool = False) -> None
             or previous["scores"] != evaluate(plan, saved)
         ):
             raise ValueError("saved summary disagrees with checkpoint")
-        print("Already complete", previous["scores"]["J1"])
-        return
+        if skip_probe or previous["detector_trials"]:
+            print("Already complete", previous["scores"]["J1"])
+            return
+        print("Scoring complete. Running only the detector probe.")
 
     (pipeline, _), loading = measure_cuda(
         cuda,
@@ -205,15 +212,26 @@ def run(root: Path, plan: dict, work: Path, *, check_only: bool = False) -> None
         question = plan["scenes"][sid]["question"]
         result, timing = measure_cuda(
             cuda,
-            partial(run_verification, pipeline, pdf, video, question),
+            partial(run_verification, pipeline, pdf, video, question, include_replies=True),
         )
         saved[cid] = {**result, **timing, "index_reused": sid in indexed}
         indexed.add(sid)
         _checkpoint(checkpoint, identity, saved)
-        print(cid, result["verdict"], "|", timing["seconds"], "s", flush=True)
+        print(
+            cid,
+            result["verdict"],
+            "|",
+            result["requirement"]["status"],
+            result["observation"]["status"],
+            result["subject_checks"],
+            "|",
+            timing["seconds"],
+            "s",
+            flush=True,
+        )
 
     scores = evaluate(plan, saved)
-    probes = _probe(cuda, pipeline.detector, work, plan, jobs, saved)
+    probes = [] if skip_probe else _probe(cuda, pipeline.detector, work, plan, jobs, saved)
     batches = _batch_summary(probes)
 
     report = dict(
@@ -229,7 +247,7 @@ def run(root: Path, plan: dict, work: Path, *, check_only: bool = False) -> None
     print("D1 checked", scores["D1_checked"], "| J1", scores["J1"])
     print("All checks", scores["all_checks"], "| failed", scores["failed"])
     print("Full requests", report["requests"])
-    print("Detector only", batches)
+    print("Detector only", batches or "skipped")
     print("Saved", summary)
 
 
@@ -238,10 +256,11 @@ def main() -> None:
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--check-only", action="store_true", help="validate sources without a GPU")
+    parser.add_argument("--skip-probe", action="store_true", help="skip detector timing trials")
     args = parser.parse_args()
     plan = decode_record(args.manifest.read_text(encoding="utf-8-sig"))
     with tempfile.TemporaryDirectory() as tmp:
-        run(args.root, plan, Path(tmp), check_only=args.check_only)
+        run(args.root, plan, Path(tmp), check_only=args.check_only, skip_probe=args.skip_probe)
 
 
 if __name__ == "__main__":

@@ -37,9 +37,26 @@ The smoke run reads the pilot manifest, video 2401167740, the replay mug guide a
 
 Full-video IDs are local to the shortlist. The mug check looks for a supported detection in the development interval at 8–12 seconds. A failed evidence check returns exit code 1 after saving the report. Inspect the report before drawing conclusions. Matching the base prediction on this one question is a smoke check. It cannot establish model accuracy or latency percentiles.
 
-In `verification-dev-v2`, both full-video runs must pass that same interval check. For color queries, the pipeline selects one supported window before asking Qwen for the color. It prefers more distinct frames with a qualifying detection, then higher mean detector score. Exact ties go to the earliest window. This development heuristic can miss a clearer view in another window. Controlled runs still show all supported windows. Count queries keep all candidates.
+Both full-video runs must pass the interval check. For color queries, the pipeline
+ranks supported windows by the number of distinct detections, then mean score,
+then earliest time. It checks the top window for full-video requests and each
+supported window for controlled requests. A false detection in the top window
+can still hide a better view in another window. Count queries keep all candidates.
 
-Inspect `color_support` for each candidate's status, qualifying timestamps and scores. `observer_ids` lists the windows sent to Qwen. Only `observation.window` is the final citation. The reference interval and guide value play no part in selecting the window.
+With inference revision `subject-check-v1`, Qwen sees each proposed close-up beside
+its original frame before it answers a color question. It must identify the requested
+object in at least two frames. Only a `present` response admits that window to the
+color observer. The same base model handles both calls, so they can share errors.
+Inspect `color_support` for detector hits, `subject_checks` for the visual review
+and `observer_ids` for windows sent to the final observer. Only
+`observation.window` is the citation.
+
+The video decoder permits a supported color or a nonnegative integer paired with a
+shown ID. It also permits a pair of nulls for uncertain evidence. Zero requires a
+window. The document reader gets one additional attempt after `invalid_output` or
+`unverified_source`. The same source check applies to the second answer. Both
+extra calls can increase latency. Custom observer callbacks now receive
+`(target, prompt, frames)`. The target contains only the neutral subject and attribute.
 
 ## Verify a guide and a video
 
@@ -68,6 +85,13 @@ On Colab, use the installation cell above with the new commit, then run this cel
 root = "/content/drive/MyDrive/PageToFrame"
 !python -m pagetoframe.evaluation.run_dev --root "{root}" --manifest "{root}/manifests/verification_dev_v2.json"
 ```
+
+Use `--skip-probe` to run all cases without repeating the batch timing experiment.
+Omit the flag later to add those timings to a completed run. The manifest and
+scoring rules stay fixed. A code change creates a new run directory. In the
+private `progress.json`, `raw_replies.document` records attempts in order and
+`raw_replies.video` is null when the video observer was skipped. The normal
+verification command omits these replies.
 
 Append `--check-only` for a CPU input check. The runner verifies split membership and
 clip hashes, stages local videos and renders the PDFs. Inference reads the full clip,

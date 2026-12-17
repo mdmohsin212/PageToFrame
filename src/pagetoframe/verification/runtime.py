@@ -1,16 +1,22 @@
+import json
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 
 from pagetoframe.contracts import Interval
 from pagetoframe.documents.reader import DocumentReader
+from pagetoframe.media.decode import Frame
 from pagetoframe.models import detector, qwen, siglip
+from pagetoframe.values import COLORS
 from pagetoframe.verification.evidence import PresencePolicy
 from pagetoframe.verification.pipeline import Frames, VerificationPipeline
+from pagetoframe.verification.results import Target
 
 DEV_POLICY = PresencePolicy(min_frames=2, min_score=0.5, min_span_s=0.5)
 PROTOCOL = "verification-dev-v2"
+INFERENCE_REVISION = "subject-check-v1"
 
 
 def measure_cuda(cuda, call: Callable):
@@ -27,15 +33,49 @@ def measure_cuda(cuda, call: Callable):
 
 
 class VideoObserver:
-    def __init__(self, generate: Callable[[list[dict]], str]):
-        self.generate = generate
+    def __init__(self, model: qwen.Qwen):
+        self.model = model
 
-    def __call__(self, prompt: str, frames: Frames) -> str:
+    def check_subject(self, subject: str, pairs: tuple[tuple[Frame, Frame], ...]) -> str:
+        content = []
+        for scene, crop in pairs:
+            content.extend(
+                [
+                    {"type": "image", "image": scene.image},
+                    {"type": "image", "image": crop.image},
+                ]
+            )
+        prompt = (
+            "Each pair is a full scene followed by a proposed close-up from that scene. "
+            "The detector can be wrong. Examine the object centered in the close-ups. "
+            f"Is it physically a {subject}? Check shape, parts, depth and use in context. "
+            "A printed image, text, or a similar outline alone is insufficient. "
+            "Reply present only if clearly identifiable in at least two different frames, "
+            "different if this is another object, or unclear if uncertain."
+        )
+        content.append({"type": "text", "text": prompt})
+        return self.model.answer(content, ("present", "different", "unclear"), adapted=False)
+
+    def __call__(self, target: Target, prompt: str, frames: Frames) -> str:
         items = []
         for wid, group in frames.items():
             items.append({"type": "text", "text": f"Window {wid}"})
             items.extend({"type": "image", "image": frame.image} for frame in group)
-        return self.generate([*items, {"type": "text", "text": prompt}])
+        items.append({"type": "text", "text": prompt})
+        counting = target.attribute == "count"
+        values = range(10) if counting else sorted(COLORS)
+        choices = [
+            json.dumps({"observed_value": value, "evidence_window_id": wid})
+            for value in values
+            for wid in frames
+        ]
+        choices.append(json.dumps({"observed_value": None, "evidence_window_id": None}))
+        return self.model.answer(
+            items,
+            choices,
+            adapted=False,
+            integer_prefix='{"observed_value": ' if counting else None,
+        )
 
 
 def load_pipeline(
@@ -48,9 +88,13 @@ def load_pipeline(
     policy: PresencePolicy = DEV_POLICY,
 ) -> tuple[VerificationPipeline, qwen.Qwen]:
     model = qwen.Qwen.load(adapter)
+    reader = DocumentReader(model)
+    observer = VideoObserver(model)
     return VerificationPipeline(
-        reader=DocumentReader(model),
-        observer=VideoObserver(model),
+        reader=reader,
+        recheck_document=partial(reader, recheck=True),
+        observer=observer,
+        check_subject=observer.check_subject if color else None,
         detector=detector.GroundingDino.load(detector_batch) if color else None,
         policy=policy if color else None,
         encoder=siglip.SigLIP.load() if retrieval else None,
@@ -65,12 +109,15 @@ def run_verification(
     question: str,
     *,
     shown: Mapping[str, Interval] | None = None,
+    include_replies: bool = False,
 ) -> dict:
     if shown is None and pipeline.encoder is None:
         raise ValueError("full-clip verification requires an encoder")
     run = pipeline.verify_detailed(guide, video, question, shown=shown)
-    return {
+    report = {
+        "inference_revision": INFERENCE_REVISION,
         "mode": "controlled" if shown is not None else "R4_hybrid",
+        "subject_checks": dict(run.subject_checks),
         "candidates_s": {wid: [w.start_s, w.end_s] for wid, w in run.candidates.items()},
         "observer_ids": list(run.observer_ids),
         "color_support": {
@@ -84,3 +131,9 @@ def run_verification(
         "verification_s": round(run.verification_s, 6),
         **asdict(run.result),
     }
+    if include_replies:
+        report["raw_replies"] = {
+            "document": list(run.document_replies),
+            "video": run.video_reply,
+        }
+    return report

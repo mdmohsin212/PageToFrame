@@ -24,7 +24,7 @@ def verify_adapter(directory: Path) -> None:
             raise ValueError(f"M3_1000 checksum mismatch for {name}")
 
 
-def _allowed(tokenizer, choices: Sequence[str], eos: int, offset: int):
+def _allowed(tokenizer, choices: Sequence[str], eos: int, offset: int, *, integer_prefix=None):
     prefixes = defaultdict(set)
     for text in choices:
         tokens = tokenizer.encode(text, add_special_tokens=False) + [eos]
@@ -33,9 +33,29 @@ def _allowed(tokenizer, choices: Sequence[str], eos: int, offset: int):
         for i, token in enumerate(tokens):
             prefixes[tuple(tokens[:i])].add(token)
     allowed = {key: sorted(values) for key, values in prefixes.items()}
+    if integer_prefix is not None:
+        start = tuple(tokenizer.encode(integer_prefix, add_special_tokens=False))
+        encoded = [tokenizer.encode(str(i), add_special_tokens=False) for i in range(10)]
+        if any(len(tokens) != 1 for tokens in encoded):
+            raise ValueError("count decoding requires single-token digits")
+        digits = {tokens[0] for tokens in encoded}
+        zero = encoded[0][0]
+        if len(digits) != 10 or not digits <= prefixes.get(start, set()):
+            raise ValueError("incompatible count prefix or tokenizer")
 
     def next_tokens(batch_id, ids):
-        return allowed[tuple(ids[offset:].tolist())]
+        key = tuple(ids[offset:].tolist())
+        if integer_prefix is not None and key[: len(start)] == start:
+            # Reuse the one-digit paths for any longer positive integer.
+            pos = len(start)
+            if len(key) > pos and key[pos] in digits and key[pos] != zero:
+                end = pos + 1
+                while end < len(key) and key[end] in digits:
+                    end += 1
+                key = key[: pos + 1] + key[end:]
+                if len(key) == pos + 1:
+                    return sorted(digits.union(allowed[key]))
+        return allowed[key]
 
     return next_tokens
 
@@ -81,14 +101,28 @@ class Qwen:
     def __call__(self, content: list[dict]) -> str:
         return self._generate(content, (), False)
 
-    def answer(self, content: list[dict], choices: Sequence[str], *, adapted: bool) -> str:
+    def answer(
+        self,
+        content: list[dict],
+        choices: Sequence[str],
+        *,
+        adapted: bool,
+        integer_prefix: str | None = None,
+    ) -> str:
         if not choices:
             raise ValueError("missing QA choices")
         if adapted and not self.has_adapter:
             raise ValueError("M3 requires the trained adapter")
-        return self._generate(content, choices, adapted)
+        return self._generate(content, choices, adapted, integer_prefix=integer_prefix)
 
-    def _generate(self, content: list[dict], choices: Sequence[str], adapted: bool) -> str:
+    def _generate(
+        self,
+        content: list[dict],
+        choices: Sequence[str],
+        adapted: bool,
+        *,
+        integer_prefix: str | None = None,
+    ) -> str:
         import torch
 
         with self._lock, torch.inference_mode():
@@ -110,7 +144,7 @@ class Qwen:
                     if isinstance(eos, (list, tuple)):
                         eos = eos[0]
                     kwargs["prefix_allowed_tokens_fn"] = _allowed(
-                        self.processor.tokenizer, choices, eos, n
+                        self.processor.tokenizer, choices, eos, n, integer_prefix=integer_prefix
                     )
                 tokens = self.model.generate(
                     **x, do_sample=False, max_new_tokens=MAX_TOKENS, **kwargs
