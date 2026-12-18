@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!src/
+!src/pagetoframe/
+!src/pagetoframe/**/*.py
+!web/
+!web/index.html
+!web/app.js
+!web/app.css
+!web/parcel.mp4

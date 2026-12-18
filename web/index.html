@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PageToFrame · Evidence review</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script defer src="/assets/app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+  <symbol id="page" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6M9 17h4"/></symbol>
+  <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="M10.3 4.3a2 2 0 0 1 3.4 0l8.1 14a1.8 1.8 0 0 1-1.6 2.7H3.8a1.8 1.8 0 0 1-1.6-2.7zM12 10v4m0 3v.1"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.15"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 18 6M6 6h12v12"/></symbol>
+  <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l13-8z" fill="currentColor"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
+<header>
+  <div class="wrap header">
+    <a class="brand" href="/" aria-label="PageToFrame home">
+      <svg viewBox="0 0 36 36" fill="none" aria-hidden="true">
+        <rect width="36" height="36" rx="10" fill="#006c61"/>
+        <path d="M16 7H9v22h7M22 7h5v6m0 10v6h-5" stroke="white" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M16 12v12l9-6z" fill="#a4f7da"/>
+      </svg>PageToFrame
+    </a>
+    <nav><a href="/" aria-current="page">Review</a><button id="results">Results</button></nav>
+    <span class="mode" id="mode">Example mode</span>
+    <button class="btn primary" id="new"><svg><use href="#upload"/></svg>Use your files</button>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <h1 id="question">Evidence review</h1>
+    <div class="actions">
+      <label class="picker"><select id="example" aria-label="Choose an example guide">
+        <option value="blue">Blue box guide</option>
+        <option value="orange">Orange box guide</option>
+        <option value="unspecified">No color rule</option>
+        <option value="custom" hidden disabled>Uploaded files</option>
+      </select><svg><use href="#chevron"/></svg></label>
+      <button class="btn" id="export" disabled><svg><use href="#download"/></svg>Export JSON</button>
+    </div>
+  </div>
+  <p id="status" role="status">Loading example…</p>
+  <div id="review" hidden>
+    <section id="verdict" role="status">
+      <h2><svg><use id="verdictIcon" href="#warn"/></svg><span id="outcome"></span></h2>
+      <p id="explanation"></p>
+    </section>
+    <div class="columns">
+      <article>
+        <div class="heading">
+          <h2><svg><use href="#page"/></svg>Guide requirement</h2>
+          <span class="tag" id="pageLabel"></span>
+        </div>
+        <h3 id="expected"></h3>
+        <div class="media sheet">
+          <button id="inspect" aria-label="Enlarge cited page"><img id="preview" alt="Cited guide page"></button>
+          <p id="noPage" hidden></p>
+        </div>
+        <div class="caption">
+          <span id="filename"></span>
+          <a id="open" target="_blank" rel="noopener">Open PDF <svg><use href="#arrow"/></svg></a>
+        </div>
+      </article>
+      <article>
+        <div class="heading">
+          <h2><svg><use href="#film"/></svg>Video observation</h2>
+          <span class="tag" id="interval"></span>
+        </div>
+        <h3 id="observed"></h3>
+        <div class="media player" id="player">
+          <video id="video" muted playsinline preload="auto" aria-label="Source video"></video>
+          <div class="controls">
+            <button id="toggle" aria-label="Play video"><svg><use href="#play"/></svg></button>
+            <span id="clock">00:00</span>
+            <div id="track"><i></i><input id="seek" aria-label="Video position" type="range" min="0" max="8" step="0.01" value="0"></div>
+            <span id="duration">00:08</span>
+            <button id="fullscreen" aria-label="Toggle fullscreen"><svg><use href="#expand"/></svg></button>
+          </div>
+        </div>
+        <div class="caption">
+          <span id="clipname"></span>
+          <button id="replay"><svg><use href="#play"/></svg>Play evidence</button>
+        </div>
+      </article>
+    </div>
+    <p class="note"><svg><use href="#info"/></svg><span id="note"></span></p>
+  </div>
+</main>
+<dialog id="detail" aria-label="Cited page">
+  <button class="close" aria-label="Close"><svg><use href="#close"/></svg></button>
+  <img alt="Enlarged cited page" id="large">
+  <p id="quote"></p>
+</dialog>
+<dialog id="files" aria-labelledby="filesTitle">
+  <button class="close" aria-label="Close"><svg><use href="#close"/></svg></button>
+  <h2 id="filesTitle">Verify your files</h2>
+  <section id="setup">
+    <p>This server is running the example. Start the CUDA service from your project folder to check your own files.</p>
+    <pre>python -m pip install -e ".[web,inference]"</pre>
+    <pre>python -m uvicorn pagetoframe.api.app:live --factory --port 8001</pre>
+    <p>Open <a href="http://127.0.0.1:8001/" target="_blank" rel="noopener">the live service</a> after the models load.</p>
+  </section>
+  <form id="uploadForm" hidden>
+    <label>Guide PDF <small>1–3 pages, up to 8 MiB</small>
+      <input name="guide" type="file" accept=".pdf,application/pdf" required></label>
+    <label>Video <small>H.264 MP4, up to 120 s, 1080p and 64 MiB</small>
+      <input name="video" type="file" accept=".mp4,video/mp4" required></label>
+    <label>Question <small>Ask about one color or visible count.</small>
+      <input name="question" maxlength="240" placeholder="What color is the box?" required></label>
+    <p class="formNote">Files go to this server for one check. The server discards the uploads after processing.</p>
+    <p id="feedback" role="status"></p>
+    <button class="btn primary" type="submit">Verify evidence</button>
+  </form>
+</dialog>
+<dialog id="metrics" aria-labelledby="metricsTitle">
+  <button class="close" aria-label="Close"><svg><use href="#close"/></svg></button>
+  <h2 id="metricsTitle">Held-out results</h2>
+  <h3>Full-video verification</h3>
+  <p>18 controlled cases across 9 clips and 12 guides. The system returned the right verdict in every case. All evidence checks passed in 15 of 18.</p>
+  <table>
+    <tbody>
+      <tr><th>Requirement and page</th><td>9 / 12</td></tr>
+      <tr><th>Grounded answerable cases</th><td>12 / 12</td></tr>
+      <tr><th>Abstained on missing evidence</th><td>6 / 6</td></tr>
+      <tr><th>Strict pass when the rule was absent</th><td>0 / 3</td></tr>
+      <tr><th>Strict pass when the object was absent</th><td>3 / 3</td></tr>
+    </tbody>
+  </table>
+  <h3>Video QA benchmark</h3>
+  <p>M3_1000 answered 460 of 656 questions correctly. For 204 questions it also chose a supporting interval. This separate benchmark used 120 videos.</p>
+  <p class="formNote">The interactive examples are synthetic and excluded from both evaluations.</p>
+</dialog>
+</body>
+</html>

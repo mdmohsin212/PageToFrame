@@ -136,6 +136,10 @@ cannot establish identical boxes, scores or verdicts.
 
 ## Frozen full-video reliability test
 
+> Use [commit adc87cb5](https://github.com/mdmohsin212/PageToFrame/tree/adc87cb50a46d7d573861586cd9253071ed2035a)
+> for this run. The web service changes the package fingerprint.
+> See [the recorded results](../reports/joint/README.md) to review the completed test.
+
 Use this separate evaluation after development. The selected revision is
 `blind-category-v2` with the base Qwen checkpoint, R4 hybrid retrieval,
 detector batch 2 and the development scoring rules. The benchmark adapter

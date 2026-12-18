@@ -13,7 +13,8 @@ def _page_text(page: pymupdf.Page) -> str:
 
 
 def read_pdf_pages(path: Path | str) -> tuple[str, ...]:
-    with pymupdf.open(path) as document:
+    data = Path(path).read_bytes()
+    with pymupdf.open(stream=data, filetype="pdf") as document:
         if not document.is_pdf or document.needs_pass:
             raise ValueError("expected an unlocked PDF guide")
         check_page_count(len(document))

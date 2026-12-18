@@ -9,7 +9,6 @@ description = "Document-guided video verification with inspectable evidence"
 requires-python = ">=3.10"
 dependencies = []
 
-# The repository README is UTF-16. Keep package metadata independent of its encoding.
 [project.readme]
 text = "PageToFrame compares a guide requirement with timestamped video evidence."
 content-type = "text/markdown"
@@ -29,8 +28,16 @@ inference = [
     "sentencepiece>=0.2",
     "scipy>=1.11",
 ]
+web = [
+    "pagetoframe[documents,media]",
+    "fastapi>=0.162,<1",
+    "pydantic>=2.10,<3",
+    "python-multipart>=0.0.22,<1",
+    "uvicorn>=0.34,<1",
+]
 dev = [
-    "pagetoframe[documents,evaluation,media]",
+    "pagetoframe[evaluation,web]",
+    "httpx2>=2.0,<3",
     "pytest>=8,<10",
     "ruff>=0.11,<1",
 ]
@@ -38,6 +45,9 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["pagetoframe", "pagetoframe.*"]
+
+[tool.setuptools.data-files]
+"share/pagetoframe/web" = ["web/index.html", "web/app.css", "web/app.js", "web/parcel.mp4"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
