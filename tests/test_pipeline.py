@@ -286,12 +286,12 @@ def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeyp
 
     def answer(content, choices, *, adapted, integer_prefix=None):
         assert not adapted
-        if "present" in choices:
+        if "unclear" in choices:
             assert "blue" not in content[-1]["text"]
             assert len(content) == 9
             assert content[0]["image"].size == (48, 32)
             assert content[1]["image"].size == (14, 14)
-            return "present"
+            return "cap"
         assert all("W01" not in option for option in choices)
         return model(content)
 
@@ -305,6 +305,7 @@ def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeyp
     assert result["mode"] == "controlled"
     assert "raw_replies" not in result
     assert result["subject_checks"] == {"W02": "present"}
+    assert result["subject_labels"] == {"W02": "cap"}
     assert result["requirement"]["page_id"] == "P1"
     assert result["observation"]["window"]["interval"] == {"start_s": 4, "end_s": 8}
     assert result["verdict"] == "Match"
@@ -316,18 +317,19 @@ def test_runtime_renders_pdf_and_exposes_only_supported_citation(inputs, monkeyp
         runtime.run_verification(pipeline, *inputs, "Is the cap blue?")
 
 
-@pytest.mark.parametrize("status", ["different", "unclear"])
-def test_a_repeated_false_detection_cannot_authorize_a_color(inputs, status):
+@pytest.mark.parametrize(("label", "status"), [("sign", "different"), ("unclear", "unclear")])
+def test_a_repeated_false_detection_cannot_authorize_a_color(inputs, label, status):
     from pagetoframe.verification.runtime import run_verification
 
-    def check(subject, pairs):
-        assert subject == "cap" and len(pairs) == 4
+    def identify(pairs):
+        assert len(pairs) == 4
         assert all(scene.time_s == crop.time_s for scene, crop in pairs)
-        return status
+        return label
 
-    pipeline = VerificationPipeline(reader, fail, detect, POLICY, check_subject=check)
+    pipeline = VerificationPipeline(reader, fail, detect, POLICY, identify_subject=identify)
     run = run_verification(pipeline, *inputs, "Is the cap blue?", shown=SHOWN, include_replies=True)
     assert run["subject_checks"] == {"W02": status}
+    assert run["subject_labels"] == {"W02": label}
     assert run["color_support"]["W02"]["status"] == "supported"
     assert run["observer_ids"] == []
     assert run["raw_replies"]["video"] is None
@@ -340,10 +342,10 @@ def test_controlled_color_excludes_only_the_rejected_subject(inputs):
     def detector(subject, images):
         return [Detection(subject, t, 0.9, (10, 10, 20, 20)) for t in images]
 
-    def check(subject, pairs):
-        return "present" if pairs[0][0].time_s >= 4 else "different"
+    def identify(pairs):
+        return "cap" if pairs[0][0].time_s >= 4 else "other"
 
-    pipeline = VerificationPipeline(reader, observe, detector, POLICY, check_subject=check)
+    pipeline = VerificationPipeline(reader, observe, detector, POLICY, identify_subject=identify)
     run = pipeline.verify_detailed(*inputs, "What color is the cap?", shown=SHOWN)
     assert run.subject_checks == {"W01": "different", "W02": "present"}
     assert run.observer_ids == ("W02",)
@@ -389,3 +391,68 @@ def test_recheck_does_not_override_conflicting_rules_or_verified_rules(inputs, t
     assert pipeline.verify(*inputs, "What color is the cap?", shown=SHOWN).verdict == "Match"
     conflict = pipeline.verify(both, inputs[1], "What color is the cap?", shown=SHOWN)
     assert conflict.requirement.status == "conflicting_rules"
+
+
+@pytest.mark.parametrize("value", [0, 1, 10, None])
+def test_valid_count_or_abstention_is_preserved_without_a_retry(inputs, tmp_path, value):
+    pdf = guide(tmp_path / "people.pdf", "Visible people count = 1")
+    reply = {"observed_value": value, "evidence_window_id": None if value is None else "W01"}
+    pipeline = VerificationPipeline(
+        lambda *_: {"expected_value": 1, "page_id": 1},
+        lambda *_: reply,
+        retry_count=fail,
+    )
+    run = pipeline.verify_detailed(pdf, inputs[1], "How many people are visible?", shown=SHOWN)
+    assert run.video_replies == (reply,)
+    assert run.result.observation.value == value
+    assert run.result.observation.status == ("not_observed" if value is None else "verified")
+
+
+@pytest.mark.parametrize("first", ["invalid", {"observed_value": 3, "evidence_window_id": "W04"}])
+def test_count_retry_uses_same_frames_and_preserves_both_attempts(inputs, tmp_path, first):
+    from pagetoframe.verification.runtime import run_verification
+
+    pdf = guide(tmp_path / "people.pdf", "Visible people count = 0")
+    seen = []
+    second = {"observed_value": 0, "evidence_window_id": "W02"}
+
+    def initial(target, prompt, frames):
+        seen.append((target, prompt, frames))
+        return first
+
+    def retry(target, prompt, frames):
+        [(original_target, original_prompt, original_frames)] = seen
+        assert original_frames is frames and original_target == target
+        assert "give 0" in prompt and "give 0" not in original_prompt
+        return second
+
+    pipeline = VerificationPipeline(
+        lambda *_: {"expected_value": 0, "page_id": 1}, initial, retry_count=retry
+    )
+    result = run_verification(
+        pipeline,
+        pdf,
+        inputs[1],
+        "Are exactly three people visible?",
+        shown=SHOWN,
+        include_replies=True,
+    )
+    assert result["raw_replies"]["video_attempts"] == [first, second]
+    assert result["observation"]["window"]["window_id"] == "W02"
+    assert result["verdict"] == "Match"
+
+
+def test_document_retry_excludes_unrelated_lines_and_preserves_page_ids():
+    from pagetoframe.documents.reader import DocumentReader
+    from pagetoframe.verification.results import Target
+
+    def generate(content):
+        [item] = content
+        assert item["type"] == "text"
+        assert "P2" in item["text"] and "Keep the mug upright." in item["text"]
+        assert all(word not in item["text"] for word in ("P1", "red bottle", "mugshot"))
+        return '{"expected_value":null,"page_id":null}'
+
+    DocumentReader(generate).recheck(
+        ("Use a red bottle.", "Keep the mug upright.\nSave a mugshot."), Target("mug", "color")
+    )

@@ -302,5 +302,27 @@ def test_count_grammar_keeps_zero_distinct_from_absence_and_allows_multiple_digi
     frame = Frame(0.5, 0.5, Image.new("RGB", (24, 24)))
     observer = VideoObserver(SimpleNamespace(answer=answer))
     assert (
-        observer(Target("people", "count"), "count", {"W02": (frame,), "W04": (frame,)}) == "done"
+        observer(
+            Target("people", "count"), "count", {"W02": (frame,), "W04": (frame,)}, constrained=True
+        )
+        == "done"
     )
+
+
+def test_category_check_does_not_receive_the_requested_subject_or_guide():
+    from pagetoframe.verification.query import SUBJECT_LABELS, subject_status
+
+    def answer(items, choices, *, adapted):
+        assert not adapted and choices == SUBJECT_LABELS
+        assert all(name in items[-1]["text"] for name in choices)
+        assert [item["type"] for item in items] == ["image"] * 4 + ["text"]
+        return "sign"
+
+    model = VideoObserver(SimpleNamespace(answer=answer))
+    frames = [Frame(t, t, Image.new("RGB", (32, 32))) for t in (1.0, 2.0)]
+    label = model.identify_subject(tuple((f, f) for f in frames))
+    assert subject_status("box", label) == "different"
+    assert subject_status("coffee mug", "mug") == "present"
+    assert subject_status("spacer under the bracket", "spacer") == "different"
+    with pytest.raises(ValueError):
+        subject_status("box", "unexpected")

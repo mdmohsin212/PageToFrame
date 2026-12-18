@@ -82,6 +82,16 @@ def _lines(text: str, attribute: str) -> Iterator[tuple[str, str]]:
         yield line, original
 
 
+def subject_lines(target: Target, pages: Sequence[str]) -> list[tuple[str, str]]:
+    mentions, _, _ = _grammar(target)
+    return [
+        (f"P{index}", original)
+        for index, page in enumerate(pages, 1)
+        for line, original in _lines(page, target.attribute)
+        if mentions.search(line)
+    ]
+
+
 def _find_rules(target: Target, pages: Sequence[str]) -> tuple[list[tuple[str, Value, str]], bool]:
     mentions, row, directive = _grammar(target)
     found = []

@@ -12,11 +12,12 @@ from pagetoframe.models import detector, qwen, siglip
 from pagetoframe.values import COLORS
 from pagetoframe.verification.evidence import PresencePolicy
 from pagetoframe.verification.pipeline import Frames, VerificationPipeline
+from pagetoframe.verification.query import SUBJECT_LABELS
 from pagetoframe.verification.results import Target
 
 DEV_POLICY = PresencePolicy(min_frames=2, min_score=0.5, min_span_s=0.5)
 PROTOCOL = "verification-dev-v2"
-INFERENCE_REVISION = "subject-check-v1"
+INFERENCE_REVISION = "blind-category-v2"
 
 
 def measure_cuda(cuda, call: Callable):
@@ -36,7 +37,7 @@ class VideoObserver:
     def __init__(self, model: qwen.Qwen):
         self.model = model
 
-    def check_subject(self, subject: str, pairs: tuple[tuple[Frame, Frame], ...]) -> str:
+    def identify_subject(self, pairs: tuple[tuple[Frame, Frame], ...]) -> str:
         content = []
         for scene, crop in pairs:
             content.extend(
@@ -46,23 +47,28 @@ class VideoObserver:
                 ]
             )
         prompt = (
-            "Each pair is a full scene followed by a proposed close-up from that scene. "
-            "The detector can be wrong. Examine the object centered in the close-ups. "
-            f"Is it physically a {subject}? Check shape, parts, depth and use in context. "
-            "A printed image, text, or a similar outline alone is insufficient. "
-            "Reply present only if clearly identifiable in at least two different frames, "
-            "different if this is another object, or unclear if uncertain."
+            "Each pair shows a scene and a close-up from it. Identify the physical item "
+            "centered in the close-ups. Use shape, depth and surrounding context. "
+            "Classify the item itself, ignoring any images printed on it. "
+            "A carton is a box. A display board or banner is a sign. "
+            "Choose the most specific category visible in at least two distinct frames. "
+            "Use other for an unlisted item or unclear if uncertain. "
+            f"Return one category from {', '.join(SUBJECT_LABELS)}."
         )
         content.append({"type": "text", "text": prompt})
-        return self.model.answer(content, ("present", "different", "unclear"), adapted=False)
+        return self.model.answer(content, SUBJECT_LABELS, adapted=False)
 
-    def __call__(self, target: Target, prompt: str, frames: Frames) -> str:
+    def __call__(
+        self, target: Target, prompt: str, frames: Frames, *, constrained: bool = False
+    ) -> str:
         items = []
         for wid, group in frames.items():
             items.append({"type": "text", "text": f"Window {wid}"})
             items.extend({"type": "image", "image": frame.image} for frame in group)
         items.append({"type": "text", "text": prompt})
         counting = target.attribute == "count"
+        if counting and not constrained:
+            return self.model(items)
         values = range(10) if counting else sorted(COLORS)
         choices = [
             json.dumps({"observed_value": value, "evidence_window_id": wid})
@@ -92,9 +98,10 @@ def load_pipeline(
     observer = VideoObserver(model)
     return VerificationPipeline(
         reader=reader,
-        recheck_document=partial(reader, recheck=True),
+        recheck_document=reader.recheck,
         observer=observer,
-        check_subject=observer.check_subject if color else None,
+        retry_count=partial(observer, constrained=True),
+        identify_subject=observer.identify_subject if color else None,
         detector=detector.GroundingDino.load(detector_batch) if color else None,
         policy=policy if color else None,
         encoder=siglip.SigLIP.load() if retrieval else None,
@@ -118,6 +125,7 @@ def run_verification(
         "inference_revision": INFERENCE_REVISION,
         "mode": "controlled" if shown is not None else "R4_hybrid",
         "subject_checks": dict(run.subject_checks),
+        "subject_labels": dict(run.subject_labels),
         "candidates_s": {wid: [w.start_s, w.end_s] for wid, w in run.candidates.items()},
         "observer_ids": list(run.observer_ids),
         "color_support": {
@@ -134,6 +142,7 @@ def run_verification(
     if include_replies:
         report["raw_replies"] = {
             "document": list(run.document_replies),
-            "video": run.video_reply,
+            "video": run.video_replies[-1] if run.video_replies else None,
+            "video_attempts": list(run.video_replies),
         }
     return report

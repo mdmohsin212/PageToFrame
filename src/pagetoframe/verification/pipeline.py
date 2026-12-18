@@ -13,6 +13,7 @@ from pagetoframe.documents.pdf import read_pdf_pages
 from pagetoframe.documents.source import verify_requirement
 from pagetoframe.media.decode import Frame, clip_duration, decode_windows
 from pagetoframe.media.windows import window_grid
+from pagetoframe.replies import parse_object
 from pagetoframe.retrieval.index import Encoder, build_index, retrieve
 from pagetoframe.retrieval.selection import uniform
 from pagetoframe.verification.comparator import compare_evidence
@@ -26,14 +27,15 @@ from pagetoframe.verification.query import (
     checked_windows,
     observer_prompt,
     parse_question,
+    subject_status,
     video_question,
 )
-from pagetoframe.verification.results import Target, VerificationResult
+from pagetoframe.verification.results import Observation, Target, VerificationResult
 
 Frames = Mapping[str, tuple[Frame, ...]]
 Reader = Callable[[Path, Target], object]
 Observer = Callable[[Target, str, Frames], object]
-SubjectCheck = Callable[[str, tuple[tuple[Frame, Frame], ...]], str]
+SubjectClassifier = Callable[[tuple[tuple[Frame, Frame], ...]], str]
 Detector = Callable[[str, Mapping[float, Image.Image]], Sequence[Detection]]
 
 
@@ -104,8 +106,9 @@ class VerificationRun:
     selection_s: float
     verification_s: float
     subject_checks: Mapping[str, str]
+    subject_labels: Mapping[str, str]
     document_replies: tuple[object, ...] = field(repr=False)
-    video_reply: object = field(repr=False)
+    video_replies: tuple[object, ...] = field(repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,8 +119,9 @@ class VerificationPipeline:
     policy: PresencePolicy | None = None
     encoder: Encoder | None = None
     cache_dir: Path | None = None
-    check_subject: SubjectCheck | None = None
-    recheck_document: Reader | None = None
+    identify_subject: SubjectClassifier | None = None
+    recheck_document: Callable[[Sequence[str], Target], object] | None = None
+    retry_count: Observer | None = None
 
     def select_windows(
         self, video: Path, target: Target, shown: Mapping[str, Interval] | None
@@ -144,6 +148,19 @@ class VerificationPipeline:
     ) -> VerificationResult:
         return self.verify_detailed(guide, video, question, shown=shown).result
 
+    def _observe(
+        self, target: Target, visible: Mapping[str, Interval], frames: Frames
+    ) -> tuple[object, ...]:
+        if not visible:
+            return ()
+        first = self.observer(target, observer_prompt(target, visible), frames)
+        if target.attribute == "count" and self.retry_count is not None:
+            parsed = Observation(target, parse_object(first), visible)
+            if parsed.status in {"invalid_output", "unknown_window"}:
+                retry_prompt = observer_prompt(target, visible, count_retry=True)
+                return first, self.retry_count(target, retry_prompt, frames)
+        return (first,)
+
     def verify_detailed(
         self,
         guide: Path | str,
@@ -159,6 +176,7 @@ class VerificationPipeline:
         pages = read_pdf_pages(guide)
         checks: dict[str, PresenceCheck] = {}
         subjects = {}
+        labels = {}
         frames = decode_windows(video, windows)
 
         if target.attribute == "color":
@@ -172,29 +190,26 @@ class VerificationPipeline:
                 self.policy,
                 strongest_only=shown is None,
             )
-            if self.check_subject is not None:
+            if self.identify_subject is not None:
                 for wid, group in crops.items():
                     original = {frame.time_s: frame for frame in frames[wid]}
                     pairs = tuple((original[crop.time_s], crop) for crop in group)
-                    status = self.check_subject(target.subject, pairs)
-                    if status not in ("present", "different", "unclear"):
-                        raise ValueError("invalid subject check")
-                    subjects[wid] = status
+                    labels[wid] = self.identify_subject(pairs)
+                    subjects[wid] = subject_status(target.subject, labels[wid])
                 crops = {wid: group for wid, group in crops.items() if subjects[wid] == "present"}
             frames = crops
 
         visible = {wid: windows[wid] for wid in frames}
-        if visible:
-            prompt = observer_prompt(target, visible)
-            observation = self.observer(target, prompt, MappingProxyType(frames))
-        else:
-            observation = {"observed_value": None, "evidence_window_id": None}
+        attempts = self._observe(target, visible, MappingProxyType(frames))
+        observation = (
+            attempts[-1] if attempts else {"observed_value": None, "evidence_window_id": None}
+        )
 
         replies = [self.reader(Path(guide), target)]
         if self.recheck_document is not None:
             first = verify_requirement(target, replies[0], pages)
             if first.status in {"unverified_source", "invalid_output"}:
-                replies.append(self.recheck_document(Path(guide), target))
+                replies.append(self.recheck_document(pages, target))
 
         result = compare_evidence(
             target,
@@ -213,6 +228,7 @@ class VerificationPipeline:
             selection_s=ranked - start,
             verification_s=perf_counter() - ranked,
             subject_checks=MappingProxyType(subjects),
+            subject_labels=MappingProxyType(labels),
             document_replies=tuple(replies),
-            video_reply=observation if visible else None,
+            video_replies=attempts,
         )

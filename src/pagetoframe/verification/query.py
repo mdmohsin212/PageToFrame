@@ -5,21 +5,25 @@ from pagetoframe.contracts import Interval
 from pagetoframe.values import COUNT_WORDS, normalize
 from pagetoframe.verification.results import Target, Window
 
-_COLOR_SUBJECTS = frozenset(
-    {
-        "cap",
-        "baseball cap",
-        "mug",
-        "coffee mug",
-        "cup",
-        "bucket",
-        "bottle",
-        "box",
-        "spacer",
-        "spacer beneath the bracket",
-        "spacer under the bracket",
-    }
-)
+_COLOR_SUBJECTS = {
+    "cap": "cap",
+    "baseball cap": "cap",
+    "mug": "mug",
+    "coffee mug": "mug",
+    "cup": "cup",
+    "bucket": "bucket",
+    "bottle": "bottle",
+    "box": "box",
+    "spacer": "spacer",
+    "spacer beneath the bracket": "spacer under bracket",
+    "spacer under the bracket": "spacer under bracket",
+}
+SUBJECT_LABELS = tuple(
+    sorted(
+        set(_COLOR_SUBJECTS.values())
+        | {"bag", "bowl", "can", "clothing", "label", "screen", "sign"}
+    )
+) + ("other", "unclear")
 _COUNT_SUBJECTS = frozenset(
     {
         "people",
@@ -106,16 +110,32 @@ def checked_windows(shown: Mapping[str, Interval]) -> dict[str, Interval]:
     return ordered
 
 
-def observer_prompt(target: Target, shown: Mapping[str, Interval]) -> str:
+def subject_status(subject: str, label: str) -> str:
+    if label not in SUBJECT_LABELS:
+        raise ValueError("invalid subject label")
+    if label == "unclear":
+        return "unclear"
+    matches = label == _COLOR_SUBJECTS[subject]
+    if subject == "spacer" and label == "spacer under bracket":
+        matches = True
+    return "present" if matches else "different"
+
+
+def observer_prompt(
+    target: Target, shown: Mapping[str, Interval], *, count_retry: bool = False
+) -> str:
     question = video_question(target)
     ids = ", ".join(checked_windows(shown))
     if target.attribute == "count":
         instruction = (
             "Use the largest simultaneous count in a single frame. "
-            "Never add counts across frames. Give a nonnegative integer. "
-            "If the view is clear and none are visible, give 0 and a supporting window ID. "
-            "An unclear view is different from a visible count of 0."
+            "Never add counts across frames. Give a nonnegative integer."
         )
+        if count_retry:
+            instruction += (
+                " If the view is clear and none are visible, give 0 and a supporting window ID. "
+                "An unclear view is different from a visible count of 0."
+            )
     else:
         instruction = (
             "Report the main exterior body color in one basic English word. "

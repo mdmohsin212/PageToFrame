@@ -43,20 +43,31 @@ then earliest time. It checks the top window for full-video requests and each
 supported window for controlled requests. A false detection in the top window
 can still hide a better view in another window. Count queries keep all candidates.
 
-With inference revision `subject-check-v1`, Qwen sees each proposed close-up beside
-its original frame before it answers a color question. It must identify the requested
-object in at least two frames. Only a `present` response admits that window to the
-color observer. The same base model handles both calls, so they can share errors.
-Inspect `color_support` for detector hits, `subject_checks` for the visual review
-and `observer_ids` for windows sent to the final observer. Only
-`observation.window` is the citation.
+With inference revision `blind-category-v2`, the detector still receives the
+subject. Qwen then classifies the proposed crops alongside their original frames
+using one fixed category list for every request. The classifier receives neither
+the requested category nor the PDF. Python compares the returned label to the
+requested subject before allowing a color observation. An unrelated or uncertain
+label blocks that window. The classifier can still mistake one object for another.
 
-The video decoder permits a supported color or a nonnegative integer paired with a
-shown ID. It also permits a pair of nulls for uncertain evidence. Zero requires a
-window. The document reader gets one additional attempt after `invalid_output` or
-`unverified_source`. The same source check applies to the second answer. Both
-extra calls can increase latency. Custom observer callbacks now receive
-`(target, prompt, frames)`. The target contains only the neutral subject and attribute.
+Inspect `color_support` for the detector hits, `subject_labels` for the category,
+`subject_checks` for the comparison, and `observer_ids` for the surviving windows.
+Only `observation.window` is the final video citation.
+
+Color decoding is constrained. Counts first use the original free JSON prompt.
+An invalid answer or an unshown window triggers one constrained retry on the
+same frames. A valid abstention stops the process. Both zero and multi-digit
+counts require a shown window. Valid JSON alone cannot establish count accuracy.
+
+The reader first sees rendered pages. After `invalid_output` or
+`unverified_source`, it gets one text-only retry with the original page IDs
+and lines mentioning the subject. Both attempts use the same full-document
+source checks. A missing rule requires an explicit null pair and no supported
+or ambiguous rule in the source.
+
+If injecting your own backends, use `identify_subject(pairs)` to return a category
+from `SUBJECT_LABELS`. The `recheck_document(pages, target)` callback now receives
+extracted page texts. Both count callbacks receive `(target, prompt, frames)`.
 
 ## Verify a guide and a video
 
@@ -89,8 +100,9 @@ root = "/content/drive/MyDrive/PageToFrame"
 Use `--skip-probe` to run all cases without repeating the batch timing experiment.
 Omit the flag later to add those timings to a completed run. The manifest and
 scoring rules stay fixed. A code change creates a new run directory. In the
-private `progress.json`, `raw_replies.document` records attempts in order and
-`raw_replies.video` is null when the video observer was skipped. The normal
+private `progress.json`, `raw_replies.document` records attempts in order.
+`raw_replies.video_attempts` contains all count or color attempts.
+`raw_replies.video` is the final reply or null when the observer was skipped. The normal
 verification command omits these replies.
 
 Append `--check-only` for a CPU input check. The runner verifies split membership and
