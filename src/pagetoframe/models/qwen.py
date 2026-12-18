@@ -69,14 +69,14 @@ class Qwen:
     @classmethod
     def load(cls, adapter: Path | None = None) -> "Qwen":
         import torch
-        from transformers import AutoProcessor, BitsAndBytesConfig, Qwen3VLForConditionalGeneration
         from huggingface_hub import snapshot_download
+        from transformers import AutoProcessor, BitsAndBytesConfig, Qwen3VLForConditionalGeneration
 
         if not torch.cuda.is_available():
             raise RuntimeError("Qwen NF4 requires a CUDA GPU")
         if adapter is not None:
             verify_adapter(adapter)
-        
+
         source = snapshot_download(MODEL_ID, revision=REVISION)
         processor = AutoProcessor.from_pretrained(source)
         model = Qwen3VLForConditionalGeneration.from_pretrained(
@@ -90,7 +90,7 @@ class Qwen:
         )
         if not getattr(model, "is_loaded_in_4bit", False):
             raise RuntimeError("expected a 4-bit Qwen checkpoint")
-        
+
         if adapter is not None:
             from peft import PeftModel
 
@@ -98,7 +98,7 @@ class Qwen:
             lora = [name for name, _ in model.named_parameters() if ".lora_" in name]
             if len(lora) != 392 or any(".language_model.layers." not in name for name in lora):
                 raise RuntimeError("unexpected M3 adapter layout")
-            
+
         return cls(processor, model.eval(), has_adapter=adapter is not None)
 
     def __call__(self, content: list[dict]) -> str:
