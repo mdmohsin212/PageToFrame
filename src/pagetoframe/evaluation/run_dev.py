@@ -19,7 +19,6 @@ from pagetoframe.verification.query import parse_question
 from pagetoframe.verification.runtime import (
     DEV_POLICY,
     INFERENCE_REVISION,
-    PROTOCOL,
     load_pipeline,
     measure_cuda,
     run_verification,
@@ -28,17 +27,21 @@ from pagetoframe.verification.runtime import (
 BATCH = 2
 
 
-def _identity(plan, work, cuda):
+def package_digest() -> str:
     package = Path(__file__).resolve().parents[1]
     code = {
         p.relative_to(package).as_posix(): p.read_text(encoding="utf-8")
         for p in sorted(package.rglob("*.py"))
     }
+    return json_digest(code)
+
+
+def _identity(plan, work, cuda):
     return {
-        "protocol": PROTOCOL,
+        "protocol": plan["protocol"],
         "inference_revision": INFERENCE_REVISION,
         "manifest": json_digest(plan),
-        "package": json_digest(code),
+        "package": package_digest(),
         "pdfs": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in work.glob("*.pdf")},
         "gpu": cuda.get_device_name(0),
         "python": platform.python_version(),
@@ -77,7 +80,7 @@ def _resume(path: Path, identity: dict, jobs: dict) -> dict:
         return {}
     state = decode_record(path.read_text(encoding="utf-8"))
     if state.pop("checksum") != json_digest(state) or state["identity"] != identity:
-        raise ValueError("different or corrupted development checkpoint")
+        raise ValueError("different or corrupted reliability checkpoint")
     saved = state["predictions"]
     if not isinstance(saved, dict) or not saved.keys() <= jobs.keys():
         raise ValueError("unexpected case in checkpoint")
@@ -148,12 +151,29 @@ def _request_summary(saved: dict) -> dict:
     return summary
 
 
+def _targets(scores: dict) -> dict[str, bool]:
+    checked, guides = scores["D1_checked"]
+    grounded, answerable = scores["J1"]["grounded"]
+    return {
+        "requirement_page_85": 100 * checked >= 85 * guides,
+        "grounded_80": 100 * grounded >= 80 * answerable,
+        "zero_confident_on_missing": not scores["J1"]["confident_on_missing"],
+    }
+
+
 def run(
-    root: Path, plan: dict, work: Path, *, check_only: bool = False, skip_probe: bool = False
+    root: Path,
+    plan: dict,
+    work: Path,
+    *,
+    check_only: bool = False,
+    skip_probe: bool = False,
+    held_out: bool = False,
 ) -> None:
-    jobs = prepare(root, plan, work)
+    jobs = prepare(root, plan, work, held_out=held_out)
     print(
-        PROTOCOL,
+        plan["split"],
+        plan["protocol"],
         INFERENCE_REVISION,
         "|",
         len(plan["scenes"]),
@@ -174,13 +194,20 @@ def run(
         raise RuntimeError("Enable a CUDA GPU for inference")
 
     identity = _identity(plan, work, cuda)
-    output = root / "outputs" / "reliability_dev" / json_digest(identity)[:16]
+    if held_out:
+        skip_probe = True
+        identity["split"] = plan["split"]
+        output = root / "outputs" / "reliability_test" / identity["manifest"][:16]
+    else:
+        output = root / "outputs" / "reliability_dev" / json_digest(identity)[:16]
     output.mkdir(exist_ok=True, parents=True)
 
     checkpoint = output / "progress.json"
     summary = output / "summary.json"
     print("Output", output, flush=True)
 
+    if summary.exists() and not checkpoint.exists():
+        raise ValueError("missing checkpoint for completed run")
     saved = _resume(checkpoint, identity, jobs)
     print(len(saved), "saved |", len(jobs) - len(saved), "pending", flush=True)
 
@@ -190,12 +217,16 @@ def run(
             previous["identity"] != identity
             or previous["predictions_sha256"] != json_digest(saved)
             or previous["scores"] != evaluate(plan, saved)
+            or (held_out and previous["targets"] != _targets(previous["scores"]))
         ):
             raise ValueError("saved summary disagrees with checkpoint")
         if skip_probe or previous["detector_trials"]:
             print("Already complete", previous["scores"]["J1"])
             return
         print("Scoring complete. Running only the detector probe.")
+
+    if held_out and not checkpoint.exists():
+        _checkpoint(checkpoint, identity, saved)
 
     (pipeline, _), loading = measure_cuda(
         cuda,
@@ -217,6 +248,9 @@ def run(
         saved[cid] = {**result, **timing, "index_reused": sid in indexed}
         indexed.add(sid)
         _checkpoint(checkpoint, identity, saved)
+        if held_out:
+            print(f"{len(saved)}/{len(jobs)} saved", flush=True)
+            continue
         print(
             cid,
             result["verdict"],
@@ -247,6 +281,10 @@ def run(
         detector_batches=batches,
         detector_trials=probes,
     )
+    if held_out:
+        report["targets"] = _targets(scores)
+        print("Point targets", report["targets"])
+        print("Abstained on missing", scores["abstained_on_missing"])
     _save(summary, report)
     print("D1 checked", scores["D1_checked"], "| J1", scores["J1"])
     print("All checks", scores["all_checks"], "| failed", scores["failed"])

@@ -133,3 +133,49 @@ Scored requests use detector batch 2. After scoring, the probe warms up batch si
 It reports throughput, peak allocated GPU memory with the other models resident,
 and changes in qualifying timestamps relative to batch 2. Equal timestamps alone
 cannot establish identical boxes, scores or verdicts.
+
+## Frozen full-video reliability test
+
+Use this separate evaluation after development. The selected revision is
+`blind-category-v2` with the base Qwen checkpoint, R4 hybrid retrieval,
+detector batch 2 and the development scoring rules. The benchmark adapter
+is disabled. The original notebook evaluations stay separate.
+
+Keep `verification_dev_v2.json` and `verification_test_v2.json` in the private
+Drive project's `manifests/` folder. Install the Git revision containing the
+frozen runner using Cell 1 above. Run this cell once on a T4.
+
+```python
+root = "/content/drive/MyDrive/PageToFrame"
+!python -m pagetoframe.evaluation.run_holdout --root "{root}"
+```
+
+The command checks the installed Python source, both manifests, split overlap,
+clip hashes and PDF generation before loading models. Append `--check-only`
+to stop after validation. The test manifest pins the source digest. The runner
+pins the test definitions excluding that digest, and the development manifest.
+Use the frozen Git revision to reproduce this run after further development.
+
+The 18 controlled requests use 12 guides and nine additional clips. The reference
+labels come from the guides and a review of sampled video frames. For color,
+`all` allows any interval with the required detections of the same target color,
+including clips where the object leaves the frame. For counts it describes
+a stable reference across the sampled windows. Questions provide no expected
+value or preferred time. There are six guide swaps and three clip swaps.
+
+| Measure | Predefined goal | Minimum on this set |
+| --- | --- | --- |
+| D1 requirement and page | At least 85% | 11 of 12 guides |
+| Grounded verdict | At least 80% | 10 of 12 answerable cases |
+| Confident decision on missing evidence | Zero | 0 of 6 cases |
+
+Report the strict missing count separately for the three missing rules and
+three absent objects. A correct abstention alone earns no strict credit.
+The cases share clips and guides. Report raw counts and avoid extrapolating
+them to general video verification.
+
+Use a single runtime. Each response is saved under
+`outputs/reliability_test/9fc32133adeddd66/`. If interrupted, repeat the command
+with the same revision, dependencies and GPU type. The saved identity prevents
+mixing runs. A completed run verifies its saved scores and skips inference.
+Keep both JSON files private. Use the original results even if a goal is missed.

@@ -326,3 +326,74 @@ def test_category_check_does_not_receive_the_requested_subject_or_guide():
     assert subject_status("spacer under the bracket", "spacer") == "different"
     with pytest.raises(ValueError):
         subject_status("box", "unexpected")
+
+
+def test_holdout_requires_frozen_inputs_and_package(tmp_path, monkeypatch):
+    from pagetoframe.data.manifests import json_digest
+    from pagetoframe.evaluation import run_holdout as runner
+
+    folder = tmp_path / "manifests"
+    folder.mkdir()
+    dev = {"scenes": {}, "guides": {}, "split": "development"}
+    test = dict(dev, split="held_out")
+    monkeypatch.setattr(runner, "DEV_DIGEST", json_digest(dev))
+    monkeypatch.setattr(runner, "TEST_DIGEST", json_digest(test))
+    monkeypatch.setattr(runner, "package_digest", lambda: "pinned")
+    dev_path = folder / "verification_dev_v2.json"
+    test_path = folder / "verification_test_v2.json"
+    dev_path.write_text(json.dumps(dev))
+    test_path.write_text(json.dumps(dict(test, package_sha256="pinned")))
+    assert runner.load_plan(tmp_path) == test
+
+    test_path.write_text(json.dumps(dict(test, package_sha256="other")))
+    with pytest.raises(ValueError, match="revision"):
+        runner.load_plan(tmp_path)
+    test_path.write_text(json.dumps(dict(test, package_sha256="pinned", cases=[])))
+    with pytest.raises(ValueError, match="held-out manifest"):
+        runner.load_plan(tmp_path)
+    dev_path.write_text(json.dumps(test))
+    with pytest.raises(ValueError, match="development manifest"):
+        runner.load_plan(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("clip", "digest", "guide", "error"),
+    [
+        ("b/21.mp4", "new", "new", "both"),
+        ("b/22.mp4", "same", "new", "different ID"),
+        ("b/22.mp4", "new", "original", "guide reused"),
+    ],
+)
+def test_holdout_rejects_development_overlap(clip, digest, guide, error):
+    from pagetoframe.evaluation.run_holdout import _check_separation
+
+    def plan(path, checksum, text):
+        return {
+            "scenes": {"V01": {"clip": path, "sha256": checksum}},
+            "guides": {"G01": {"pages": [text]}},
+        }
+
+    with pytest.raises(ValueError, match=error):
+        _check_separation(plan("a/21.mp4", "same", "original"), plan(clip, digest, guide))
+
+
+@pytest.mark.parametrize("held_out", [False, True])
+def test_reliability_modes_reject_the_other_split(tmp_path, held_out):
+    from pagetoframe.evaluation.reliability import TEST_PROTOCOL, prepare
+    from pagetoframe.verification.runtime import PROTOCOL
+
+    plan = {
+        "split": "development" if held_out else "held_out",
+        "protocol": PROTOCOL if held_out else TEST_PROTOCOL,
+    }
+    with pytest.raises(ValueError, match="expected"):
+        prepare(tmp_path, plan, tmp_path, held_out=held_out)
+
+
+def test_reliability_targets_use_raw_counts():
+    from pagetoframe.evaluation.run_dev import _targets
+
+    scores = {"D1_checked": [17, 20], "J1": {"grounded": [8, 10], "confident_on_missing": []}}
+    assert all(_targets(scores).values())
+    scores = {"D1_checked": [10, 12], "J1": {"grounded": [9, 12], "confident_on_missing": ["J01"]}}
+    assert not any(_targets(scores).values())

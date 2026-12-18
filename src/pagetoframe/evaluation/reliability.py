@@ -16,6 +16,8 @@ from pagetoframe.verification.evidence import Detection, check_presence
 from pagetoframe.verification.query import checked_windows, parse_question
 from pagetoframe.verification.runtime import DEV_POLICY, PROTOCOL
 
+TEST_PROTOCOL = "verification-test-v2"
+
 
 def _guide(path: Path, pages: list[str]) -> None:
     check_page_count(len(pages))
@@ -40,9 +42,11 @@ def cases(plan: dict) -> dict[str, dict]:
     }
 
 
-def prepare(root: Path, plan: dict, work: Path) -> dict[str, dict]:
-    if plan["split"] != "development" or plan["protocol"] != PROTOCOL:
-        raise ValueError("expected a development plan for " + PROTOCOL)
+def prepare(root: Path, plan: dict, work: Path, *, held_out: bool = False) -> dict[str, dict]:
+    split = "held_out" if held_out else "development"
+    protocol = TEST_PROTOCOL if held_out else PROTOCOL
+    if plan["split"] != split or plan["protocol"] != protocol:
+        raise ValueError(f"expected a {split} plan for {protocol}")
 
     guides, scenes = plan["guides"], plan["scenes"]
     jobs = cases(plan)

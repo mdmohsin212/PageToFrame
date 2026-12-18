@@ -4,6 +4,7 @@
 /raw/
 /manifests/
 /verification_dev_v2.json
+/verification_test_v2.json
 /processed/
 /cache/
 /assets/demo/**
