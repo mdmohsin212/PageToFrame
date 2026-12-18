@@ -140,7 +140,7 @@ async function loadExample() {
     show(await response.json());
   } catch {
     selector.value = selected;
-    status("Could not load the example. Check the local server and try again.");
+    status("Could not load the example. Check the server and try again.");
   } finally {
     selector.disabled = false;
   }
@@ -254,7 +254,7 @@ form.onsubmit = async event => {
 
 fetch("/api/health").then(response => response.json()).then(({mode}) => {
   if (mode === "inference") {
-    el("mode").textContent = "Live model ready";
+    el("mode").textContent = "Live uploads enabled";
     el("mode").classList.add("live");
     form.hidden = false;
     el("setup").hidden = true;

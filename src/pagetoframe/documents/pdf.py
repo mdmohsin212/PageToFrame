@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pymupdf
@@ -12,12 +14,18 @@ def _page_text(page: pymupdf.Page) -> str:
     return page.get_text("text", sort=True)
 
 
-def read_pdf_pages(path: Path | str) -> tuple[str, ...]:
+@contextmanager
+def open_guide(path: Path | str) -> Iterator[pymupdf.Document]:
     data = Path(path).read_bytes()
     with pymupdf.open(stream=data, filetype="pdf") as document:
         if not document.is_pdf or document.needs_pass:
             raise ValueError("expected an unlocked PDF guide")
         check_page_count(len(document))
+        yield document
+
+
+def read_pdf_pages(path: Path | str) -> tuple[str, ...]:
+    with open_guide(path) as document:
         return tuple(_page_text(page) for page in document)
 
 

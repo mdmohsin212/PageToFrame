@@ -161,3 +161,41 @@ def test_failure_releases_worker_and_removes_files(live, monkeypatch):
         result = live.post("/api/verify", files=files, data=data)
         assert result.status_code == 503 and "private diagnostic" not in result.text
     assert len(attempts) == 2 and all(not path.exists() for path in attempts)
+
+
+def test_app_requires_one_inference_backend_at_most():
+    with pytest.raises(ValueError, match="one inference backend"):
+        api.create_app(lambda: None, remote_verify=lambda *_: {})
+
+
+def test_only_validated_uploads_reach_the_remote_worker():
+    from pagetoframe.api.examples import QUESTION
+
+    paths = []
+
+    def remote(pdf, clip, question):
+        assert question == QUESTION
+        assert clip.read_bytes() == video
+        paths.extend([pdf, clip])
+        result = api.example_review("blue", pdf).model_dump(exclude={"question", "source"})
+        return {**result, "inference_revision": "test-worker"}
+
+    with TestClient(api.create_app(remote_verify=remote)) as client:
+        assert client.get("/api/health").json()["mode"] == "inference"
+        video = client.get("/assets/parcel.mp4").content
+        assert client.get("/api/examples/blue").json()["review"]["source"] == "example"
+
+        def upload(data):
+            return client.post(
+                "/api/verify",
+                data={"question": QUESTION},
+                files={"guide": ("x.pdf", data), "video": ("y.mp4", video)},
+            )
+
+        assert upload(b"%PDF-bad").status_code == 422
+        assert not paths
+        result = upload(guide_pdf("blue")).raise_for_status().json()
+        assert result["review"]["source"] == "inference"
+        assert result["review"]["inference_revision"] == "test-worker"
+        assert result["page_png_base64"]
+        assert len(paths) == 2 and not any(p.exists() for p in paths)

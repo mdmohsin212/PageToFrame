@@ -92,3 +92,30 @@ def test_two_column_table_keeps_the_printed_row_as_evidence(tmp_path):
     assert rule.quote.split() == ["Cap", "Blue"]
     other = verify_pdf(path, CAP, {"expected_value": "red", "page_id": 1})
     assert other.status == "unverified_source"
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_pdf_read_and_render_do_not_hold_a_file_handle(tmp_path, monkeypatch, broken):
+    from pagetoframe.documents.reader import render_pages
+
+    original = pymupdf.open
+    path = guide(tmp_path, "Use a blue cap.")
+    if broken:
+        path.write_bytes(b"%PDF-bad")
+    data = path.read_bytes()
+
+    def from_memory(*, stream, filetype):
+        assert stream == data and filetype == "pdf"
+        return original(stream=stream, filetype=filetype)
+
+    monkeypatch.setattr(pymupdf, "open", from_memory)
+    for read in (read_pdf_pages, render_pages):
+        path.write_bytes(data)
+        if broken:
+            with pytest.raises(pymupdf.FileDataError) as failure:
+                read(path)
+            path.unlink()
+            assert failure.value is not None
+        else:
+            assert len(read(path)) == 1
+            path.unlink()

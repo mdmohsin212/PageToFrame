@@ -119,7 +119,7 @@
       <input name="video" type="file" accept=".mp4,video/mp4" required></label>
     <label>Question <small>Ask about one color or visible count.</small>
       <input name="question" maxlength="240" placeholder="What color is the box?" required></label>
-    <p class="formNote">Files go to this server for one check. The server discards the uploads after processing.</p>
+    <p class="formNote">The server and its inference worker process both files. Temporary files are removed after the check.</p>
     <p id="feedback" role="status"></p>
     <button class="btn primary" type="submit">Verify evidence</button>
   </form>

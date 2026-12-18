@@ -5,17 +5,15 @@ from pathlib import Path
 import pymupdf
 from PIL import Image
 
-from pagetoframe.documents.source import check_page_count, subject_lines
+from pagetoframe.documents.pdf import open_guide
+from pagetoframe.documents.source import subject_lines
 from pagetoframe.verification.results import Target
 
 LONG_EDGE = 1152
 
 
 def render_pages(path: Path) -> dict[str, Image.Image]:
-    with pymupdf.open(path) as pdf:
-        if not pdf.is_pdf or pdf.needs_pass:
-            raise ValueError("expected an unlocked PDF guide")
-        check_page_count(len(pdf))
+    with open_guide(path) as pdf:
         pages = {}
         for number, page in enumerate(pdf, start=1):
             scale = LONG_EDGE / max(page.rect.width, page.rect.height)

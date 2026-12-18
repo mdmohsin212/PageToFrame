@@ -1,3 +1,5 @@
+"""Review service with optional local or remote inference."""
+
 import base64
 import logging
 import math
@@ -99,8 +101,15 @@ def _examples():
     return examples
 
 
-def create_app(loader: Callable[[], VerificationPipeline] | None = None) -> FastAPI:
-    web = _web_dir()
+def create_app(
+    loader: Callable[[], VerificationPipeline] | None = None,
+    *,
+    remote_verify: Callable[[Path, Path, str], dict] | None = None,
+    web_dir: Path | None = None,
+) -> FastAPI:
+    if loader is not None and remote_verify is not None:
+        raise ValueError("Choose one inference backend.")
+    web = web_dir or _web_dir()
     busy = Lock()
 
     @asynccontextmanager
@@ -119,7 +128,7 @@ def create_app(loader: Callable[[], VerificationPipeline] | None = None) -> Fast
         if request.method == "POST":
             if request.headers.get("sec-fetch-site") == "cross-site":
                 return JSONResponse({"detail": "Use the local review page."}, status_code=403)
-            if loader is None:
+            if loader is None and remote_verify is None:
                 return JSONResponse({"detail": "Live inference is disabled."}, status_code=503)
             length = request.headers.get("content-length", "")
             if not length.isdigit() or len(length) > 12 or "transfer-encoding" in request.headers:
@@ -133,7 +142,8 @@ def create_app(loader: Callable[[], VerificationPipeline] | None = None) -> Fast
 
     @app.get("/api/health")
     def health():
-        return {"mode": "inference" if app.state.pipeline is not None else "example"}
+        enabled = remote_verify is not None or app.state.pipeline is not None
+        return {"mode": "inference" if enabled else "example"}
 
     @app.get("/api/examples/{key}/guide.pdf")
     def example_pdf(key: Example):
@@ -163,7 +173,10 @@ def create_app(loader: Callable[[], VerificationPipeline] | None = None) -> Fast
                 _save(video, clip, VIDEO_LIMIT)
                 count = _check_inputs(pdf, clip)
                 try:
-                    data = run_verification(app.state.pipeline, pdf, clip, question)
+                    if remote_verify is None:
+                        data = run_verification(app.state.pipeline, pdf, clip, question)
+                    else:
+                        data = remote_verify(pdf, clip, question)
                     review = Review(source="inference", question=question, **data)
                     return _response(review, pdf, count)
                 except (ValueError, av.FFmpegError) as exc:
