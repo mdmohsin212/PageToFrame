@@ -38,10 +38,12 @@ class GroundingDino:
 
     @classmethod
     def load(cls, batch_size: int = 2) -> "GroundingDino":
+        from huggingface_hub import snapshot_download
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
 
-        processor = AutoProcessor.from_pretrained(MODEL_ID, revision=REVISION)
-        model = AutoModelForZeroShotObjectDetection.from_pretrained(MODEL_ID, revision=REVISION)
+        source = snapshot_download(MODEL_ID, revision=REVISION)
+        processor = AutoProcessor.from_pretrained(source)
+        model = AutoModelForZeroShotObjectDetection.from_pretrained(source)
         return cls(processor, model.to("cuda:0").eval(), batch_size=batch_size)
 
     def __call__(self, subject: str, frames: Mapping[float, Image.Image]) -> list[Detection]:

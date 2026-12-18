@@ -23,10 +23,12 @@ class SigLIP:
     @classmethod
     def load(cls) -> "SigLIP":
         import torch
+        from huggingface_hub import snapshot_download
         from transformers import AutoModel, AutoProcessor
 
-        processor = AutoProcessor.from_pretrained(MODEL_ID, revision=REVISION)
-        model = AutoModel.from_pretrained(MODEL_ID, revision=REVISION, dtype=torch.float16)
+        source = snapshot_download(MODEL_ID, revision=REVISION)
+        processor = AutoProcessor.from_pretrained(source)
+        model = AutoModel.from_pretrained(source, dtype=torch.float16)
         return cls(processor, model.to("cuda:0").eval())
 
     def encode_images(self, images: Sequence[Image.Image]) -> np.ndarray:
