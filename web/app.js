@@ -88,8 +88,10 @@ function show(data, files = null) {
   const {requirement: rule, observation: seen, verdict} = review;
   selected = files ? "custom" : selector.value;
   selector.value = selected;
-  el("origin").hidden = false;
-  el("origin").textContent = recording ? "Recorded inference" : files ? "Live inference" : "Scripted example";
+  if (!recording) {
+    el("origin").hidden = false;
+    el("origin").textContent = files ? "Live inference" : "Scripted example";
+  }
   el("question").textContent = review.question;
   el("outcome").textContent = verdict;
   const kind = verdict === "Match" ? "check" : verdict === "Mismatch" ? "warn" : "info";
@@ -121,7 +123,7 @@ function show(data, files = null) {
   el("filename").textContent = files ? files.guide.name : "packing-guide.pdf";
   el("clipname").textContent = files ? files.video.name : "parcel.mp4";
   el("note").textContent = recording
-    ? "Replay of saved model outputs on a synthetic clip. The guides are recreated from the demo templates. No model runs in this file."
+    ? "All three guides use the same synthetic clip. The PDFs are recreated from the demo templates."
     : files ? review.inference_revision + " · The video observer received a neutral question."
     : "Synthetic example with scripted observations. Change the guide to compare verdicts on the same clip.";
   interval = seen.window?.interval;
@@ -323,11 +325,12 @@ async function checkService() {
 }
 
 if (recording) {
-  el("mode").textContent = "Offline replay";
-  el("new").hidden = true;
+  el("replayInfo").hidden = false;
   el("project").hidden = false;
   document.querySelectorAll("header a[href='/']").forEach(a => a.href = "#question");
 } else {
+  el("mode").hidden = false;
+  el("new").hidden = false;
   checkService();
 }
 loadExample();

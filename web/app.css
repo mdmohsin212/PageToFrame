@@ -44,8 +44,18 @@ nav [aria-current], nav button:hover { color: var(--teal); border-color: var(--t
 .btn:hover, select:hover { background: #f4fafa; border-color: #b0c4c7; }
 .primary { color: white; background: var(--teal); border-color: var(--teal); }
 .primary:hover { background: #005248; border-color: #005248; }
+#project { margin-left: auto; }
+#replayInfo { background: #e9f5f2; border-bottom: 1px solid #cde6df; }
+.replayInfo, .replayInfo strong, .replayInfo a { display: flex; align-items: center; gap: 7px; }
+.replayInfo { justify-content: space-between; gap: 24px; padding-block: 13px; font-size: 14px; }
+.replayInfo strong { color: #11584f; font-size: 15px; font-weight: 660; }
+.replayInfo p { color: #365955; margin-top: 3px; }
+.replayInfo a { color: var(--teal); font-weight: 630; min-height: 44px; flex-shrink: 0; }
+.replayInfo a:hover { text-decoration: underline; }
+.replayInfo a svg { width: 16px; height: 16px; }
 .intro, .heading, .caption { justify-content: space-between; }
 .intro { margin: clamp(28px,4.6vh,54px) 0 24px; gap: 20px; flex-wrap: wrap; }
+#replayInfo:not([hidden]) + main .intro { margin-block: 22px 18px; }
 .title { min-width: 0; }
 #origin {
   font-size: 12px; font-weight: 680; letter-spacing: .065em; color: var(--teal);
@@ -149,6 +159,9 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
   .mode, nav a { display: none; }
   nav { margin-left: auto; }
   .header { min-height: 65px; }
+  #project { margin-left: 0; }
+  .replayInfo { flex-direction: column; align-items: flex-start; gap: 0; font-size: 13px; padding: 12px 0 0; }
+  .replayInfo strong { font-size: 14px; }
   #verdict { flex-direction: column; align-items: start; gap: 6px; padding: 15px 17px; }
   #verdict p { border: none; padding: 0; }
   .intro { margin: 24px 0 18px; }
@@ -184,6 +197,8 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
   .controls { gap: 5px; padding-inline: 8px; }
 }
 @media(max-width: 365px) {
+  #project .sourceWord { display: none; }
+  .replayInfo strong { font-size: 13px; }
   .brand { font-size: 16px; }
   .brand svg { width: 23px; height: 23px; }
   .header .btn, nav button, .actions .btn, select { font-size: 11px; }

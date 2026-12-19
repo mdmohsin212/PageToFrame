@@ -2,7 +2,11 @@
 
 **Check a PDF requirement against a short video.** PageToFrame shows the quoted rule and page, the observed value and a playable time interval. It returns **Match**, **Mismatch** or **Insufficient evidence**.
 
-[Try the demo](#try-the-demo) · [Release notes](https://github.com/mdmohsin212/PageToFrame/releases/tag/v0.1.0) · [Architecture](#architecture) · [Evaluation](#evaluation) · [API](web/README.md) · [Modal deployment](deploy/README.md#modal-gpu-review)
+**[Open the interactive demo](https://mdmohsin212.github.io/PageToFrame/)** to explore recorded predictions. Switch guides to see how the verdict changes for the same video.
+
+**[Live inference on Modal](deploy/README.md#modal-gpu-review)** runs on an NVIDIA Tesla T4 GPU. You can request access to the password-protected service to test your own files.
+
+[Run locally](#try-the-demo) · [Architecture](#architecture) · [Evaluation](#evaluation) · [API](web/README.md) · [Release notes](https://github.com/mdmohsin212/PageToFrame/releases/tag/v0.1.0)
 
 ![The guide calls for a blue box on page two. The video shows an orange box.](docs/PageToFrame_review.png)
 

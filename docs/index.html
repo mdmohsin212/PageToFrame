@@ -51,8 +51,18 @@ nav [aria-current], nav button:hover { color: var(--teal); border-color: var(--t
 .btn:hover, select:hover { background: #f4fafa; border-color: #b0c4c7; }
 .primary { color: white; background: var(--teal); border-color: var(--teal); }
 .primary:hover { background: #005248; border-color: #005248; }
+#project { margin-left: auto; }
+#replayInfo { background: #e9f5f2; border-bottom: 1px solid #cde6df; }
+.replayInfo, .replayInfo strong, .replayInfo a { display: flex; align-items: center; gap: 7px; }
+.replayInfo { justify-content: space-between; gap: 24px; padding-block: 13px; font-size: 14px; }
+.replayInfo strong { color: #11584f; font-size: 15px; font-weight: 660; }
+.replayInfo p { color: #365955; margin-top: 3px; }
+.replayInfo a { color: var(--teal); font-weight: 630; min-height: 44px; flex-shrink: 0; }
+.replayInfo a:hover { text-decoration: underline; }
+.replayInfo a svg { width: 16px; height: 16px; }
 .intro, .heading, .caption { justify-content: space-between; }
 .intro { margin: clamp(28px,4.6vh,54px) 0 24px; gap: 20px; flex-wrap: wrap; }
+#replayInfo:not([hidden]) + main .intro { margin-block: 22px 18px; }
 .title { min-width: 0; }
 #origin {
   font-size: 12px; font-weight: 680; letter-spacing: .065em; color: var(--teal);
@@ -156,6 +166,9 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
   .mode, nav a { display: none; }
   nav { margin-left: auto; }
   .header { min-height: 65px; }
+  #project { margin-left: 0; }
+  .replayInfo { flex-direction: column; align-items: flex-start; gap: 0; font-size: 13px; padding: 12px 0 0; }
+  .replayInfo strong { font-size: 14px; }
   #verdict { flex-direction: column; align-items: start; gap: 6px; padding: 15px 17px; }
   #verdict p { border: none; padding: 0; }
   .intro { margin: 24px 0 18px; }
@@ -191,6 +204,8 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
   .controls { gap: 5px; padding-inline: 8px; }
 }
 @media(max-width: 365px) {
+  #project .sourceWord { display: none; }
+  .replayInfo strong { font-size: 13px; }
   .brand { font-size: 16px; }
   .brand svg { width: 23px; height: 23px; }
   .header .btn, nav button, .actions .btn, select { font-size: 11px; }
@@ -226,11 +241,25 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
       </svg>PageToFrame
     </a>
     <nav><a href="/" aria-current="page">Review</a><button id="results">Results</button></nav>
-    <span class="mode" id="mode">Example mode</span>
-    <a class="btn primary" id="project" href="https://github.com/mdmohsin212/PageToFrame" target="_blank" rel="noopener" hidden>View code <svg><use href="#arrow"/></svg></a>
-    <button class="btn primary" id="new"><svg><use href="#upload"/></svg>Use your files</button>
+    <span class="mode" id="mode" hidden>Example mode</span>
+    <a class="btn primary" id="project" href="https://github.com/mdmohsin212/PageToFrame" target="_blank" rel="noopener" hidden>
+      <span>View <span class="sourceWord">source </span>code</span>
+      <svg aria-hidden="true"><use href="#arrow"/></svg>
+    </a>
+    <button class="btn primary" id="new" hidden><svg><use href="#upload"/></svg>Use your files</button>
   </div>
 </header>
+<aside id="replayInfo" aria-labelledby="replayTitle" hidden>
+  <div class="wrap replayInfo">
+    <div>
+      <strong id="replayTitle"><svg aria-hidden="true"><use href="#film"/></svg>Interactive demo · Recorded inference</strong>
+      <p>This demo replays saved predictions. Live inference runs on Modal with an NVIDIA Tesla T4 GPU and is available on request.</p>
+    </div>
+    <a href="https://github.com/mdmohsin212/PageToFrame/blob/main/deploy/README.md#modal-gpu-review" target="_blank" rel="noopener">
+      View deployment details <svg aria-hidden="true"><use href="#arrow"/></svg>
+    </a>
+  </div>
+</aside>
 <main class="wrap">
   <div class="intro">
     <div class="title">
@@ -434,8 +463,10 @@ function show(data, files = null) {
   const {requirement: rule, observation: seen, verdict} = review;
   selected = files ? "custom" : selector.value;
   selector.value = selected;
-  el("origin").hidden = false;
-  el("origin").textContent = recording ? "Recorded inference" : files ? "Live inference" : "Scripted example";
+  if (!recording) {
+    el("origin").hidden = false;
+    el("origin").textContent = files ? "Live inference" : "Scripted example";
+  }
   el("question").textContent = review.question;
   el("outcome").textContent = verdict;
   const kind = verdict === "Match" ? "check" : verdict === "Mismatch" ? "warn" : "info";
@@ -467,7 +498,7 @@ function show(data, files = null) {
   el("filename").textContent = files ? files.guide.name : "packing-guide.pdf";
   el("clipname").textContent = files ? files.video.name : "parcel.mp4";
   el("note").textContent = recording
-    ? "Replay of saved model outputs on a synthetic clip. The guides are recreated from the demo templates. No model runs in this file."
+    ? "All three guides use the same synthetic clip. The PDFs are recreated from the demo templates."
     : files ? review.inference_revision + " · The video observer received a neutral question."
     : "Synthetic example with scripted observations. Change the guide to compare verdicts on the same clip.";
   interval = seen.window?.interval;
@@ -669,11 +700,12 @@ async function checkService() {
 }
 
 if (recording) {
-  el("mode").textContent = "Offline replay";
-  el("new").hidden = true;
+  el("replayInfo").hidden = false;
   el("project").hidden = false;
   document.querySelectorAll("header a[href='/']").forEach(a => a.href = "#question");
 } else {
+  el("mode").hidden = false;
+  el("new").hidden = false;
   checkService();
 }
 loadExample();
