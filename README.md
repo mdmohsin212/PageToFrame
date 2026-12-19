@@ -2,7 +2,7 @@
 
 **Check a PDF requirement against a short video.** PageToFrame shows the quoted rule and page, the observed value and a playable time interval. It returns **Match**, **Mismatch** or **Insufficient evidence**.
 
-[Try the demo](#try-the-demo) · [Architecture](#architecture) · [Evaluation](#evaluation) · [API](web/README.md) · [Modal deployment](deploy/README.md#modal-gpu-review)
+[Try the demo](#try-the-demo) · [Release notes](https://github.com/mdmohsin212/PageToFrame/releases/tag/v0.1.0) · [Architecture](#architecture) · [Evaluation](#evaluation) · [API](web/README.md) · [Modal deployment](deploy/README.md#modal-gpu-review)
 
 ![The guide calls for a blue box on page two. The video shows an orange box.](docs/PageToFrame_review.png)
 
@@ -10,7 +10,9 @@
 
 ## Try the demo
 
-From a checkout with a Python 3.10–3.13 virtual environment, run
+**Offline replay.** [Download the HTML file](https://github.com/mdmohsin212/PageToFrame/releases/download/v0.1.0/PageToFrame_replay.html) and open it in Chrome or Edge. Switch guides, inspect the cited page and play the evidence. The three recorded model responses use the same synthetic clip. No installation or GPU is required.
+
+**Local app.** From a checkout with a Python 3.10–3.13 virtual environment, run
 
 ```shell
 python -m pip install -e ".[web]"
@@ -25,7 +27,7 @@ Open [localhost:8000](http://127.0.0.1:8000/). Select **Open PDF** to inspect pa
 | Use an orange box. | Orange | Match |
 | No color specified | Orange | Insufficient evidence |
 
-**Choose a review mode.** The CPU example uses scripted model replies and a real source check. A [portable replay](web/README.md#offline-replay) displays three saved model responses without contacting a server. [Live uploads](web/README.md#live-mode) run the models on a CUDA machine or a [password-protected Modal worker](deploy/README.md#modal-gpu-review). The initial page on a live server still shows an example until you submit files.
+**Choose a review mode.** The CPU example uses scripted model replies and a real source check. You can also [build an offline replay](web/README.md#offline-replay) from saved responses. [Live uploads](web/README.md#live-mode) run the models on a CUDA machine or a [password-protected Modal worker](deploy/README.md#modal-gpu-review). The initial page on a live server still shows an example until you submit files.
 
 ## Architecture
 
