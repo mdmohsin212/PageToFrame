@@ -1,0 +1,17 @@
+protocol: heldout08_r1
+settings: reports/video/v2/heldout_08/frozen_config.json
+test_summary: reports/video/v2/heldout_08/test_summary.json
+paired_results: reports/final_10/0a49b7fc9a_691fed8761/paired_test.csv
+systems:
+  M1: uniform
+  M2: R4_hybrid
+  M3_1000: R4_hybrid_with_QA_adapter
+window_seconds: 4
+stride_seconds: 2
+max_windows: 4
+frames_per_window: 4
+min_iop: 0.5
+bootstrap:
+  unit: video
+  draws: 20000
+  seed: 42

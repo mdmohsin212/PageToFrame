@@ -27,6 +27,8 @@ The paired intervals use 20,000 bootstrap samples drawn by video. The [paired co
 
 ## Document and video verification
 
+**Which run is this?** This section covers Notebook 09. The [later full-video evaluation](joint/README.md) used a different set of 18 cases, nine clips and twelve guides. It recorded 18 correct verdicts and 15 strict passes. The [protocol guide](../docs/experiment_protocol.md) explains why these scores stay separate.
+
 The controlled test uses **18 cases, 10 guides and 12 clips**. Each clip has two preselected four-second windows. The reader extracts a color or visible-count rule and its page. A separate video call observes the scene without seeing the expected value. Python compares the two values.
 
 | Check | Held-out result | Target |

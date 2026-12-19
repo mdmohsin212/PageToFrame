@@ -1,0 +1,13 @@
+protocol: verification-test-v2
+inference_revision: blind-category-v2
+frozen_commit: adc87cb50a46d7d573861586cd9253071ed2035a
+manifest_sha256: 9fc32133adeddd6603b3a9250ec9aa0a751c2b6f3d83683fe1d7665e9b1238d4
+report: reports/joint/README.md
+runtime: src/pagetoframe/verification/runtime.py
+qa_adapter: false
+retrieval: R4_hybrid
+color_evidence:
+  detector_batch: 2
+  min_frames: 2
+  min_score: 0.5
+  min_span_s: 0.5

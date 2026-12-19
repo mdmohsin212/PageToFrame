@@ -126,12 +126,19 @@ def create_app(
     @app.middleware("http")
     async def guard(request: Request, call_next):
         if request.method == "POST":
-            if request.headers.get("sec-fetch-site") == "cross-site":
-                return JSONResponse({"detail": "Use the local review page."}, status_code=403)
+            if request.headers.get("sec-fetch-site") in {"same-site", "cross-site"}:
+                return JSONResponse(
+                    {"detail": "Submit files from the PageToFrame review page."}, status_code=403
+                )
             if loader is None and remote_verify is None:
                 return JSONResponse({"detail": "Live inference is disabled."}, status_code=503)
             length = request.headers.get("content-length", "")
-            if not length.isdigit() or len(length) > 12 or "transfer-encoding" in request.headers:
+            if (
+                not length.isascii()
+                or not length.isdigit()
+                or len(length) > 12
+                or "transfer-encoding" in request.headers
+            ):
                 return JSONResponse({"detail": "Provide a content length."}, status_code=411)
             if int(length) > GUIDE_LIMIT + VIDEO_LIMIT + MIB:
                 return JSONResponse({"detail": "Upload exceeds the limit."}, status_code=413)

@@ -38,7 +38,19 @@ The local service accepts a text-readable PDF (1–3 pages, ≤8 MiB), an H.264 
 
 The response contains `review`, `page_count` and the cited page as `page_png_base64` when available. The UI plays the selected local video. The API stages uploads in a per-request temporary directory and disables the persistent embedding cache. An unavailable model, an upload problem or a busy worker returns an HTTP error. An evidence gap returns a review with an explanation.
 
-This single-user demo has no authentication or public upload isolation. Keep it on localhost and use trusted input files. Closing the client does not cancel a running GPU call.
+The local Uvicorn app has no authentication. Keep it on localhost and use trusted input files. The [Modal wrapper](../deploy/README.md#modal-gpu-review) adds a password for invited reviewers. Closing the client does not cancel a running GPU call.
+
+## Offline replay
+
+For a portfolio review, open the standalone HTML in a browser with H.264 support. **Recorded inference** shows previously exported model responses. The viewer embeds the synthetic parcel clip and rebuilds the three sample PDF guides. Select a guide, open its PDF, play the reported interval or export the original review. The replay needs no server or GPU.
+
+To reproduce the viewer, install the web extra and collect three JSON exports from live uploads using the supplied parcel clip and the question “Is the box the correct color?” Save one file per guide under the local `outputs/` directory and run the following command from the repository root.
+
+```shell
+python -m pagetoframe.api.replay --blue outputs/blue.json --orange outputs/orange.json --unspecified outputs/unspecified.json --output outputs/PageToFrame_replay.html
+```
+
+Use a new output filename for each build. The packager checks the schema, common revision, question, verified quotes, interval bounds and consistency of verdicts with the reported values. It cannot authenticate an export or identify the original uploaded bytes. Use only exports from the three public parcel templates. Review the embedded JSON before sharing. The offline file contains no upload service or credentials.
 
 ### Optional Colab check for the upload route
 

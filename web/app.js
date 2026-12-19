@@ -1,6 +1,7 @@
 "use strict";
 
 const el = id => document.getElementById(id);
+const recording = JSON.parse(el("recording")?.textContent || "null");
 const video = el("video");
 const form = el("uploadForm");
 const selector = el("example");
@@ -10,7 +11,7 @@ const bytes = 1024 * 1024;
 const colors = {blue: "#3167dd", orange: "#f27730", green: "#259769"};
 const reasons = {
   "document.missing_rule": "The guide gives no rule for this question.",
-  "document.unverified_source": "The proposed rule could not be confirmed on the cited page.",
+  "document.unverified_source": "The proposed rule could not be verified in the guide.",
   "document.unsupported_rule": "The wording of the rule could not be verified.",
   "document.conflicting_rules": "The guide contains conflicting requirements.",
   "document.invalid_output": "The reader did not return a valid requirement.",
@@ -21,6 +22,14 @@ const reasons = {
   "video.weak_evidence": "The detection lacked enough supporting frames."
 };
 let review, interval, stopAt, urls = [], selected = "blue";
+let exampleRequest = 0;
+
+function mediaURL(encoded, type) {
+  const bytes = Uint8Array.from(atob(encoded), ch => ch.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], {type}));
+  urls.push(url);
+  return url;
+}
 
 function time(seconds) {
   if (!Number.isFinite(seconds)) return "--:--";
@@ -79,6 +88,8 @@ function show(data, files = null) {
   const {requirement: rule, observation: seen, verdict} = review;
   selected = files ? "custom" : selector.value;
   selector.value = selected;
+  el("origin").hidden = false;
+  el("origin").textContent = recording ? "Recorded inference" : files ? "Live inference" : "Scripted example";
   el("question").textContent = review.question;
   el("outcome").textContent = verdict;
   const kind = verdict === "Match" ? "check" : verdict === "Mismatch" ? "warn" : "info";
@@ -92,7 +103,9 @@ function show(data, files = null) {
   el("pageLabel").textContent = cited ? "Page " + rule.page_id.slice(1) + " of " + data.page_count : "No citation";
   el("inspect").hidden = !cited;
   el("noPage").hidden = cited;
-  el("noPage").textContent = reasons["document." + rule.status] || "";
+  el("pageHint").textContent = rule.status === "missing_rule"
+    ? "Open the guide to check what it specifies."
+    : "Open the PDF to check what the guide requires.";
   el("large").removeAttribute("src");
   if (cited) el("preview").src = "data:image/png;base64," + data.page_png_base64;
   else el("preview").removeAttribute("src");
@@ -102,19 +115,27 @@ function show(data, files = null) {
     const pdf = files.guide.slice(0, files.guide.size, "application/pdf");
     urls = [URL.createObjectURL(pdf), URL.createObjectURL(files.video)];
   }
-  const guide = files ? urls[0] : "/api/examples/" + selected + "/guide.pdf";
+  const guide = recording ? mediaURL(data.pdf, "application/pdf")
+    : files ? urls[0] : "/api/examples/" + selected + "/guide.pdf";
   el("open").href = guide + (cited ? "#page=" + rule.page_id.slice(1) : "");
   el("filename").textContent = files ? files.guide.name : "packing-guide.pdf";
-  el("clipname").textContent = files ? files.video.name : "dispatch-line.mp4";
-  el("note").textContent = files
-    ? "Live inference · " + review.inference_revision + " · The observer receives a neutral question."
+  el("clipname").textContent = files ? files.video.name : "parcel.mp4";
+  el("note").textContent = recording
+    ? "Replay of saved model outputs on a synthetic clip. The guides are recreated from the demo templates. No model runs in this file."
+    : files ? review.inference_revision + " · The video observer received a neutral question."
     : "Synthetic example with scripted observations. Change the guide to compare verdicts on the same clip.";
   interval = seen.window?.interval;
   stopAt = null;
   el("interval").textContent = interval
     ? timestamp(interval.start_s) + " – " + timestamp(interval.end_s) : "No interval";
   el("replay").hidden = !interval;
+  el("replay").disabled = true;
+  el("clock").textContent = "00:00";
+  el("duration").textContent = "--:--";
+  el("track").querySelector("i").hidden = true;
+  seek.value = 0;
   video.onloadedmetadata = () => {
+    el("replay").disabled = !interval;
     seek.max = video.duration;
     el("duration").textContent = time(video.duration);
     const bar = el("track").querySelector("i");
@@ -126,23 +147,35 @@ function show(data, files = null) {
     video.currentTime = interval ? (interval.start_s + interval.end_s) / 2 : 0;
     updateTime();
   };
-  video.src = files ? urls[1] : "/assets/parcel.mp4";
+  video.src = recording ? mediaURL(recording.clip, "video/mp4")
+    : files ? urls[1] : "/assets/parcel.mp4";
   el("review").hidden = false;
   el("export").disabled = false;
   status("");
 }
 
 async function loadExample() {
+  const request = ++exampleRequest;
+  if (recording) {
+    show(recording.examples[selector.value]);
+    return;
+  }
   selector.disabled = true;
+  el("export").disabled = true;
   try {
     const response = await fetch("/api/examples/" + selector.value);
     if (!response.ok) throw new Error();
-    show(await response.json());
+    const data = await response.json();
+    if (request === exampleRequest) show(data);
   } catch {
+    if (request !== exampleRequest) return;
     selector.value = selected;
     status("Could not load the example. Check the server and try again.");
   } finally {
-    selector.disabled = false;
+    if (request === exampleRequest) {
+      selector.disabled = false;
+      el("export").disabled = !review;
+    }
   }
 }
 
@@ -203,15 +236,19 @@ el("export").onclick = () => {
   const link = document.createElement("a");
   const blob = new Blob([JSON.stringify(review, null, 2)], {type: "application/json"});
   link.href = URL.createObjectURL(blob);
-  link.download = "pagetoframe-" + review.source + ".json";
+  link.download = "pagetoframe-" + (recording ? "recorded-" + selected : review.source) + ".json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 };
 el("inspect").onclick = () => {
+  video.pause();
   el("large").src = el("preview").src;
   el("detail").showModal();
 };
-el("results").onclick = () => el("metrics").showModal();
+el("results").onclick = () => {
+  video.pause();
+  el("metrics").showModal();
+};
 el("new").onclick = () => {
   video.pause();
   el("files").showModal();
@@ -232,12 +269,28 @@ form.onsubmit = async event => {
   dialog.querySelector(".close").disabled = true;
   dialog.oncancel = event => event.preventDefault();
   feedback.className = "";
-  feedback.textContent = "Checking the guide and video…";
+  const start = performance.now();
+  const elapsed = el("elapsed");
+  elapsed.textContent = "0 s";
+  elapsed.hidden = false;
+  const timer = setInterval(() => {
+    elapsed.textContent = Math.floor((performance.now() - start) / 1000) + " s";
+  }, 1000);
+  feedback.textContent = "Checking both files. The first request may take a minute while the models load.";
   try {
     if (guide.size > 8 * bytes || clip.size > 64 * bytes) throw new Error("Choose smaller files.");
     const response = await fetch("/api/verify", {method: "POST", body: fields});
-    const data = await response.json();
-    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check your files and question.");
+    if (response.status === 401) throw new Error("Sign in again, then retry the upload.");
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.review) {
+      if (typeof data?.detail === "string") throw new Error(data.detail);
+      throw new Error(response.ok || response.status >= 500
+        ? "No review was returned. Check the service before retrying."
+        : "Check the PDF, video and question, then try again.");
+    }
+    // A delayed example must never replace the result of a completed upload.
+    exampleRequest++;
+    selector.disabled = false;
     show(data, {guide, video: clip});
     el("files").close();
     form.reset();
@@ -246,18 +299,35 @@ form.onsubmit = async event => {
     feedback.className = "error";
     feedback.textContent = error.message;
   } finally {
+    clearInterval(timer);
+    elapsed.hidden = true;
     submit.disabled = false;
     dialog.querySelector(".close").disabled = false;
     dialog.oncancel = null;
   }
 };
 
-fetch("/api/health").then(response => response.json()).then(({mode}) => {
-  if (mode === "inference") {
+async function checkService() {
+  try {
+    const response = await fetch("/api/health");
+    if (!response.ok) throw new Error();
+    const {mode} = await response.json();
+    if (mode !== "inference") return;
     el("mode").textContent = "Live uploads enabled";
     el("mode").classList.add("live");
     form.hidden = false;
     el("setup").hidden = true;
+  } catch {
+    el("mode").textContent = "Server unavailable";
   }
-}).catch(() => { el("mode").textContent = "Server offline"; });
+}
+
+if (recording) {
+  el("mode").textContent = "Offline replay";
+  el("new").hidden = true;
+  el("project").hidden = false;
+  document.querySelectorAll("header a[href='/']").forEach(a => a.href = "#question");
+} else {
+  checkService();
+}
 loadExample();

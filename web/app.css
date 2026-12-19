@@ -46,8 +46,13 @@ nav [aria-current], nav button:hover { color: var(--teal); border-color: var(--t
 .primary:hover { background: #005248; border-color: #005248; }
 .intro, .heading, .caption { justify-content: space-between; }
 .intro { margin: clamp(28px,4.6vh,54px) 0 24px; gap: 20px; flex-wrap: wrap; }
+.title { min-width: 0; }
+#origin {
+  font-size: 12px; font-weight: 680; letter-spacing: .065em; color: var(--teal);
+  margin-bottom: 5px; text-transform: uppercase;
+}
 h1 { font-size: clamp(26px,2.5vw,36px); font-weight: 675; line-height: 1.2; letter-spacing: -.045em; overflow-wrap: anywhere; }
-.picker { position: relative; }
+.picker { min-width: 0; position: relative; }
 select { appearance: none; padding-right: 40px; width: 100%; }
 .picker svg { position: absolute; top: 12px; right: 12px; width: 16px; pointer-events: none; }
 #verdict {
@@ -83,7 +88,10 @@ article h3 {
 #inspect { display: block; position: absolute; inset: 0; cursor: zoom-in; }
 #inspect:focus-visible { outline-offset: -4px; }
 #preview, video { display: block; width: 100%; height: 100%; object-fit: contain; }
-#noPage { padding: 2rem; text-align: center; color: var(--muted); max-width: 345px; }
+#noPage { padding: 14px; text-align: center; color: var(--muted); max-width: 320px; font-size: 14px; }
+#noPage strong { display: block; color: var(--ink); margin: 4px auto; font-size: 16px; }
+#noPage svg { width: 26px; height: 26px; }
+.caption span { min-width: 0; }
 .player { background: #0c1821; color: white; }
 video { position: absolute; inset: 0; cursor: pointer; }
 .controls {
@@ -122,6 +130,7 @@ small { display: block; font-weight: 400; color: var(--muted); margin: 3px 0; }
 form input { width: 100%; padding: 10px; color: var(--ink); border: 1px solid #bac7cf; border-radius: 8px; font: inherit; font-weight: 400; }
 form .btn { margin: 18px 0 0 auto; }
 #feedback { color: var(--teal); }
+#elapsed { display: inline-block; font-variant-numeric: tabular-nums; font-size: 14px; color: var(--teal); }
 #feedback.error { color: #ac3e14; }
 table { border-collapse: collapse; width: 100%; margin-top: 15px; font-size: 14px; }
 th, td { padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -145,15 +154,28 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
   .intro { margin: 24px 0 18px; }
   .btn, select { font-size: 13px; padding-inline: 11px; }
   select { padding-right: 31px; }
-  .actions { justify-content: space-between; width: 100%; }
+  .actions { gap: 8px; justify-content: space-between; width: 100%; }
   .brand { font-size: 18px; gap: 6px; }
   .brand svg { width: 30px; height: 30px; }
 }
 @media(max-width: 460px) {
   .header { gap: 9px; }
+  .wrap { width: calc(100% - 28px); }
+  .title { width: 100%; }
+  .intro { gap: 13px; margin: 18px 0 14px; }
+  #origin { font-size: 11px; }
+  .actions .btn { flex-shrink: 0; }
+  .picker { flex: 1; }
+  .picker svg { top: 13px; right: 8px; }
+  dialog { padding: 20px; }
+  .close { width: 40px; height: 40px; top: 10px; right: 10px; }
+  .controls button { min-width: 32px; min-height: 38px; justify-content: center; }
+  form input { font-size: 16px; min-width: 0; }
+  #noPage { font-size: 13px; padding: 10px; }
+  .caption a, #replay { min-height: 44px; }
   .header svg:not(.brand svg) { display: none; }
   .header .btn, nav button { font-size: 12px; }
-  .btn, select { min-height: 38px; padding-inline: 8px; }
+  .btn, select { min-height: 44px; padding-inline: 8px; }
   select { padding-right: 29px; }
   article h3 { font-size: 22px; margin: 9px 0 14px; }
   .heading h2, .caption { font-size: 13px; }
@@ -166,4 +188,5 @@ td { text-align: right; white-space: nowrap; font-weight: 650; }
   .brand svg { width: 23px; height: 23px; }
   .header .btn, nav button, .actions .btn, select { font-size: 11px; }
   .header { gap: 6px; }
+  .actions .btn svg { display: none; }
 }

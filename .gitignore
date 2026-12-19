@@ -85,6 +85,9 @@ pytorch_model*.bin
 .env
 .env.*
 *.token
+.modal.toml
+pagetoframe-inference*.json
+pagetoframe-recorded*.json
 rclone.conf
 credentials.json
 service-account*.json

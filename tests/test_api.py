@@ -1,4 +1,5 @@
 import base64
+import json
 from pathlib import Path
 
 import numpy as np
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from pagetoframe.api import app as api
 from pagetoframe.api.examples import guide_pdf
+from pagetoframe.api.replay import build, record
 from pagetoframe.verification.pipeline import VerificationPipeline
 
 
@@ -131,7 +133,8 @@ def test_bad_inputs_fail_before_inference(live, guide, clip, question, code):
 
 def test_upload_limits_and_cross_site_submission(live, monkeypatch):
     assert live.post("/api/verify", headers={"content-length": "99999999"}).status_code == 413
-    assert live.post("/api/verify", headers={"sec-fetch-site": "cross-site"}).status_code == 403
+    for site in ("cross-site", "same-site"):
+        assert live.post("/api/verify", headers={"sec-fetch-site": site}).status_code == 403
     files = {"guide": ("g.pdf", count_pdf()), "video": ("v.mp4", b"0000ftyp")}
     with monkeypatch.context() as m:
         m.setattr(api, "GUIDE_LIMIT", 100)
@@ -199,3 +202,52 @@ def test_only_validated_uploads_reach_the_remote_worker():
         assert result["review"]["inference_revision"] == "test-worker"
         assert result["page_png_base64"]
         assert len(paths) == 2 and not any(p.exists() for p in paths)
+
+
+@pytest.fixture
+def parcel_exports(demo, tmp_path):
+    # Fixture outputs exercise the packager without invoking an external worker.
+    paths = {}
+    for key in ("blue", "orange", "unspecified"):
+        review = demo.get(f"/api/examples/{key}").json()["review"]
+        review.update(source="inference", inference_revision="test-only")
+        path = tmp_path / f"{key}.json"
+        path.write_text(json.dumps(review), encoding="utf-8")
+        paths[key] = path
+    return paths
+
+
+def test_portable_replay_includes_only_the_expected_assets(parcel_exports):
+    html = build(**parcel_exports)
+    assert 'src="/assets/' not in html and 'href="/assets/' not in html
+    encoded = html.split('id="recording">', 1)[1].split("</script>", 1)[0]
+    payload = json.loads(encoded)
+    assert base64.b64decode(payload["clip"]) == (api._web_dir() / "parcel.mp4").read_bytes()
+    for key, path in parcel_exports.items():
+        row = payload["examples"][key]
+        assert row["review"] == json.loads(path.read_text(encoding="utf-8"))
+        assert bool(row["page_png_base64"]) == (key != "unspecified")
+        assert base64.b64decode(row["pdf"]) == guide_pdf(key)
+
+
+def test_replay_rejects_swapped_guide_and_mixed_revisions(parcel_exports):
+    with pytest.raises(ValueError, match="Citation"):
+        record("blue", parcel_exports["orange"], 8)
+    path = parcel_exports["orange"]
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("test-only", "other"), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="revisions"):
+        build(**parcel_exports)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"source": "example"}, {"verdict": "Match"}, {"reasons": ["unexpected"]}, {"private": "data"}],
+)
+def test_replay_rejects_unrelated_or_inconsistent_data(parcel_exports, change):
+    p = parcel_exports["blue"]
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    p.write_text(json.dumps({**raw, **change}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        record("blue", p, 8)
